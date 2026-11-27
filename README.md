@@ -49,15 +49,16 @@ npm run dev
 ```
 - Open in browser: `http://127.0.0.1:5173/`
 
-### Run Automated Tests (25 tests, 0 warnings)
+### Run Automated Tests
 ```powershell
 cd backend
 .\.venv\Scripts\python.exe -m pytest -v
 ```
+Frontend security regression tests run with `npm test` from `frontend`.
 
 New organization workspaces start empty: no demo rooms, placeholder location, or generated energy figures. Add a location by marking it on the map or pasting a full Google Maps link with a pin, then add zones and equipment. Equipment includes rated watts, load factor (typical active draw ÷ rated watts), and standby watts; the defaults of 1.0 and 0 W preserve the previous rated-load assumption until you enter site data. Import a schedule CSV to calculate estimates from those inputs. The What-if and solar tools use editable assumptions; solar payback requires an installer quote. An empty workspace shows blank metrics until facility data exists.
 
-The local API uses SQLite at `backend/syncspace.db`. It creates new tables and adds the organization, site, provider, Google identity, equipment-load, and tariff columns needed by the workspace. Map pins are optional; a full Google Maps link or the on-screen map picker can set one. Shortened Google Maps sharing links do not expose coordinates to the browser. Building plans are optional PNG, JPG, WEBP, or PDF uploads up to 10 MB and are stored with the organization database. Unscoped legacy room rows are not assigned to new organizations.
+The local API uses SQLite at `backend/syncspace.db`. Apply versioned changes with `python -m alembic upgrade head`; development startup can create tables for convenience, but `create_all` does not replace schema migrations. Map pins are optional; a full Google Maps link or the on-screen map picker can set one. Shortened Google Maps sharing links do not expose coordinates to the browser. Building plans are optional PNG, JPG, WEBP, or PDF uploads up to 10 MB and are stored with the organization database. Unscoped legacy room rows are not assigned to new organizations.
 
 Account passwords require at least 12 characters, lowercase and uppercase letters, a number, and a symbol. Google sign-in and Google-based workspace creation require a Google Identity Services web client ID: set the same ID as backend `GOOGLE_CLIENT_ID` and frontend `VITE_GOOGLE_CLIENT_ID`. For local development, copy `frontend/.env.example` to `frontend/.env.local` and add a web client ID; copy `backend/.env.example` to `backend/.env` and set the matching server value. Register the local frontend origins in the Google OAuth client. The backend verifies each Google ID token before creating a session.
 
@@ -74,8 +75,8 @@ Role checks and organization scoping run in the API. The browser stores the logi
 
 ## Deployment settings
 
-GitHub Pages hosts only the static frontend. A full account workspace also needs the FastAPI service and a persistent production database hosted separately. Set `APP_ENV=production`, a stable `AUTH_SECRET_KEY` with at least 32 characters, a production `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `OPENAI_API_KEY`, and `FRONTEND_ORIGINS` to the exact browser origin(s) on the API host. Add the API's public HTTPS root URL and the matching Google web client ID as GitHub Actions repository variables `VITE_API_BASE_URL` and `VITE_GOOGLE_CLIENT_ID`; the Pages workflow passes them into the frontend build. Do not put `OPENAI_API_KEY` in GitHub Pages variables. Without the API variable, the public assignment demo still works while account sign-in reports that the service is not configured. Use HTTPS in production. The API session cookie is marked Secure when `APP_ENV=production`.
+GitHub Pages hosts only the static frontend. A full account workspace requires a separately hosted FastAPI service, production database, and Redis. Follow [SECURITY_DEPLOYMENT_GUIDE.md](SECURITY_DEPLOYMENT_GUIDE.md) for required production variables, migrations, proxy/CDN headers, same-site cookie domains, Redis, database privileges, and secret handling. Cookie-based sign-in requires the frontend and API to use HTTPS hostnames on the same site; an unrelated GitHub Pages domain and API domain will not work reliably with the production `SameSite=Lax` cookie.
 
-Create the Google web client in [Google Identity Services setup](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid), add the production frontend origin to its authorized JavaScript origins, and keep the client ID the same on the frontend and API. The ID is public configuration; do not put a Google client secret in the frontend.
+Create the Google web client in [Google Identity Services setup](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid), add the production frontend origin to its authorized JavaScript origins, and keep the public client ID the same on the frontend and API. Do not put a Google client secret or `OPENAI_API_KEY` in the frontend or GitHub Pages variables. The API's OpenAI credential belongs in the API host's secret manager.
 
 The bill section records statements and reconciliations in the organization database. It can open a provider-hosted payment page configured by an owner or admin; live bill fetching and payment confirmation still require a commercial integration with an onboarded BBPS provider.

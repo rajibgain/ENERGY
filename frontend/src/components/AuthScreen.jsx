@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Building2, Check, Eye, EyeOff, Leaf, LockKeyhole, Mail, ShieldCheck, Sparkles, Zap } from 'lucide-react';
-import { acceptInvitation, errorMessage, signIn, signInWithGoogle, signUp, signUpWithGoogle } from '../services/api';
+import { acceptInvitation, errorMessage, requestPasswordReset, resetPassword, signIn, signInWithGoogle, signUp, signUpWithGoogle } from '../services/api';
 import { INDIAN_STATES } from '../data/electricityProviders';
 
 const ORGANIZATION_TYPES = ['Company', 'Office', 'Education', 'Healthcare', 'Manufacturing', 'Retail', 'Hospitality', 'Logistics', 'Property portfolio', 'Public sector', 'Nonprofit', 'Other'];
@@ -17,18 +17,24 @@ function getPasswordRequirements(password) {
 }
 
 export default function AuthScreen({ onAuthenticated, onDemo }) {
-  const inviteToken = new URLSearchParams(window.location.search).get('invite') || '';
-  const [mode, setMode] = useState(inviteToken ? 'signup' : 'login');
+  const queryParams = new URLSearchParams(window.location.search);
+  const fragmentParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  const inviteToken = fragmentParams.get('invite') || queryParams.get('invite') || '';
+  const [resetToken, setResetToken] = useState(fragmentParams.get('reset') || queryParams.get('reset') || queryParams.get('token') || '');
+  const [mode, setMode] = useState(resetToken ? 'reset' : inviteToken ? 'signup' : 'login');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [form, setForm] = useState({ full_name: '', email: '', password: '', organization_name: '', organization_type: 'Company', state: 'Maharashtra' });
   const [confirmPassword, setConfirmPassword] = useState('');
   const [googleReady, setGoogleReady] = useState(false);
   const [googleError, setGoogleError] = useState('');
   const googleButtonRef = useRef(null);
   const formRef = useRef(form);
-  const isSignup = mode === 'signup';
+  const isSignup = mode === 'signup' || Boolean(inviteToken);
+  const isPasswordReset = mode === 'reset';
+  const isRecoveryRequest = mode === 'forgot';
   const passwordRequirements = getPasswordRequirements(form.password);
   const passwordScore = passwordRequirements.filter((requirement) => requirement.met).length;
   const passwordStrength = form.password
@@ -44,11 +50,20 @@ export default function AuthScreen({ onAuthenticated, onDemo }) {
   const changeMode = (nextMode) => {
     setMode(nextMode);
     setError('');
+    setNotice('');
     setGoogleError('');
   };
 
+  const backToSignIn = () => {
+    if (resetToken) {
+      setResetToken('');
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+    changeMode('login');
+  };
+
   useEffect(() => {
-    if (inviteToken || !GOOGLE_CLIENT_ID) return undefined;
+    if (inviteToken || resetToken || isRecoveryRequest || !GOOGLE_CLIENT_ID) return undefined;
     const scriptUrl = 'https://accounts.google.com/gsi/client';
     let script = document.querySelector('script[data-syncspace-google-identity]');
     let inserted = false;
@@ -74,10 +89,10 @@ export default function AuthScreen({ onAuthenticated, onDemo }) {
       script?.removeEventListener('load', markReady);
       script?.removeEventListener('error', markFailed);
     };
-  }, [inviteToken]);
+  }, [inviteToken, resetToken, isRecoveryRequest]);
 
   useEffect(() => {
-    if (!googleReady || !GOOGLE_CLIENT_ID || inviteToken || !googleButtonRef.current || !window.google?.accounts?.id) return undefined;
+    if (!googleReady || !GOOGLE_CLIENT_ID || inviteToken || resetToken || isRecoveryRequest || !googleButtonRef.current || !window.google?.accounts?.id) return undefined;
     const button = googleButtonRef.current;
     button.replaceChildren();
     window.google.accounts.id.initialize({
@@ -122,10 +137,54 @@ export default function AuthScreen({ onAuthenticated, onDemo }) {
       width: 340,
     });
     return () => button.replaceChildren();
-  }, [googleReady, isSignup, inviteToken, onAuthenticated]);
+  }, [googleReady, isSignup, inviteToken, resetToken, isRecoveryRequest, onAuthenticated]);
 
   const submit = async (event) => {
     event.preventDefault();
+    if (isRecoveryRequest) {
+      setBusy(true);
+      setError('');
+      setNotice('');
+      try {
+        await requestPasswordReset(form.email);
+        setNotice('If this email is registered, password reset instructions have been sent.');
+        setMode('login');
+      } catch (requestError) {
+        setError(errorMessage(requestError, 'We could not process that request. Try again shortly.'));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    if (isPasswordReset) {
+      const allPasswordRequirementsMet = passwordRequirements.every((requirement) => requirement.met);
+      if (!allPasswordRequirementsMet) {
+        setError('Use at least 12 characters with lowercase, uppercase, a number, and a symbol.');
+        return;
+      }
+      if (!passwordConfirmationMatches) {
+        setError('The passwords do not match. Re-enter your password to continue.');
+        return;
+      }
+      setBusy(true);
+      setError('');
+      setNotice('');
+      try {
+        await resetPassword(resetToken, form.password);
+        window.history.replaceState({}, '', window.location.pathname);
+        setResetToken('');
+        setForm((current) => ({ ...current, password: '' }));
+        formRef.current = { ...formRef.current, password: '' };
+        setConfirmPassword('');
+        setNotice('Your password has been updated. Sign in with your new password.');
+        setMode('login');
+      } catch (requestError) {
+        setError(errorMessage(requestError, 'This reset link is invalid or expired. Request a new one.'));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     if (isSignup && !inviteToken) {
       const allPasswordRequirementsMet = passwordRequirements.every((requirement) => requirement.met);
       if (!allPasswordRequirementsMet) {
@@ -141,6 +200,7 @@ export default function AuthScreen({ onAuthenticated, onDemo }) {
     }
     setBusy(true);
     setError('');
+      setNotice('');
     try {
       const result = inviteToken
         ? await acceptInvitation({ token: inviteToken, full_name: form.full_name, email: form.email, password: form.password })
@@ -173,26 +233,26 @@ export default function AuthScreen({ onAuthenticated, onDemo }) {
         <div className="ss-auth-mobile-brand"><span className="ss-auth-brand-mark"><Zap size={16} fill="currentColor" /></span><strong>syncspace</strong></div>
         <div className="ss-auth-card">
           <div className="ss-auth-card-mark"><span><Building2 size={17} /></span><i><Sparkles size={12} /></i></div>
-          <div className="ss-auth-eyebrow"><span className="ss-auth-live-dot" /> {inviteToken ? 'TEAM INVITATION' : 'YOUR ENERGY WORKSPACE'}</div>
-          <h2>{inviteToken ? <>Join your<br /><em>organization.</em></> : isSignup ? <>Start with<br /><em>your organization.</em></> : <>Welcome<br /><em>back.</em></>}</h2>
-          <p className="ss-auth-intro">{inviteToken ? 'Enter your password to accept this workspace invitation. If you already have an account, use its current password.' : isSignup ? 'Create an owner account, then invite your team with the right level of access.' : 'Sign in to pick up where your organization left off.'}</p>
+          <div className="ss-auth-eyebrow"><span className="ss-auth-live-dot" /> {inviteToken ? 'TEAM INVITATION' : isPasswordReset ? 'PASSWORD RESET' : isRecoveryRequest ? 'ACCOUNT RECOVERY' : 'YOUR ENERGY WORKSPACE'}</div>
+          <h2>{inviteToken ? <>Join your<br /><em>organization.</em></> : isPasswordReset ? <>Choose a<br /><em>new password.</em></> : isRecoveryRequest ? <>Recover your<br /><em>workspace.</em></> : isSignup ? <>Start with<br /><em>your organization.</em></> : <>Welcome<br /><em>back.</em></>}</h2>
+          <p className="ss-auth-intro">{inviteToken ? 'Enter your password to accept this workspace invitation. If you already have an account, use its current password.' : isPasswordReset ? 'Choose a strong password to secure your account. This link can be used once.' : isRecoveryRequest ? 'Enter your work email. If it is registered, we will send a reset link.' : isSignup ? 'Create an owner account, then invite your team with the right level of access.' : 'Sign in to pick up where your organization left off.'}</p>
 
-          {!inviteToken && <div className="ss-auth-tabs" role="tablist" aria-label="Account access">
+          {!inviteToken && !resetToken && !isRecoveryRequest && <div className="ss-auth-tabs" role="tablist" aria-label="Account access">
             <button type="button" role="tab" aria-selected={!isSignup} className={!isSignup ? 'is-active' : ''} onClick={() => changeMode('login')}>Sign in</button>
             <button type="button" role="tab" aria-selected={isSignup} className={isSignup ? 'is-active' : ''} onClick={() => changeMode('signup')}>Create workspace</button>
           </div>}
 
           <form className="ss-auth-form" onSubmit={submit}>
             {isSignup && <label className="ss-auth-field"><span>YOUR NAME</span><div className="ss-auth-input"><Building2 size={15} /><input autoComplete="name" value={form.full_name} onChange={update('full_name')} placeholder="Full name" required minLength="2" maxLength="120" /></div></label>}
-            <label className="ss-auth-field"><span>WORK EMAIL</span><div className="ss-auth-input"><Mail size={15} /><input type="email" autoComplete="email" value={form.email} onChange={update('email')} placeholder="you@organization.com" required maxLength="254" /></div></label>
-            <label className="ss-auth-field"><span>{isSignup && !inviteToken ? 'CREATE PASSWORD' : 'PASSWORD'}</span><div className="ss-auth-input"><LockKeyhole size={15} /><input type={showPassword ? 'text' : 'password'} autoComplete={isSignup && !inviteToken ? 'new-password' : 'current-password'} value={form.password} onChange={update('password')} placeholder={isSignup && !inviteToken ? 'Create a strong password' : 'Enter your password'} required minLength={isSignup && !inviteToken ? 12 : 1} maxLength="128" /> <button type="button" className="ss-auth-password-toggle" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? <EyeOff size={15} /> : <Eye size={15} />}</button></div>
-              {isSignup && !inviteToken && <div className="ss-password-strength">
+            {!isPasswordReset && <label className="ss-auth-field"><span>WORK EMAIL</span><div className="ss-auth-input"><Mail size={15} /><input type="email" autoComplete="email" value={form.email} onChange={update('email')} placeholder="you@organization.com" required maxLength="254" /></div></label>}
+            {!isRecoveryRequest && <label className="ss-auth-field"><span>{isPasswordReset ? 'NEW PASSWORD' : isSignup && !inviteToken ? 'CREATE PASSWORD' : 'PASSWORD'}</span><div className="ss-auth-input"><LockKeyhole size={15} /><input type={showPassword ? 'text' : 'password'} autoComplete={isSignup || isPasswordReset ? 'new-password' : 'current-password'} value={form.password} onChange={update('password')} placeholder={isSignup && !inviteToken ? 'Create a strong password' : isPasswordReset ? 'Create a new strong password' : 'Enter your password'} required minLength={(isSignup && !inviteToken) || isPasswordReset ? 12 : 1} maxLength="128" /> <button type="button" className="ss-auth-password-toggle" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? <EyeOff size={15} /> : <Eye size={15} />}</button></div>
+              {(isSignup && !inviteToken || isPasswordReset) && <div className="ss-password-strength">
                 <div className="ss-password-strength-heading"><span>Password strength</span><strong data-strength={passwordScore}>{passwordStrength}</strong></div>
                 <div className="ss-password-meter" role="progressbar" aria-label="Password strength" aria-valuemin="0" aria-valuemax="5" aria-valuenow={passwordScore}><span className="ss-password-meter-fill" style={{ width: `${passwordScore * 20}%` }} /></div>
                 <div className="ss-password-rules">{passwordRequirements.map((requirement) => <span key={requirement.label} className={requirement.met ? 'is-met' : ''}><Check size={11} />{requirement.label}</span>)}</div>
               </div>}
-            </label>
-            {isSignup && <label className="ss-auth-field"><span>RE-ENTER PASSWORD</span><div className="ss-auth-input"><LockKeyhole size={15} /><input type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Enter the same password again" required maxLength="128" /></div>{confirmPassword && !passwordConfirmationMatches && <small className="ss-password-mismatch">Passwords do not match yet.</small>}</label>}
+            </label>}
+            {(isSignup || isPasswordReset) && <label className="ss-auth-field"><span>RE-ENTER PASSWORD</span><div className="ss-auth-input"><LockKeyhole size={15} /><input type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Enter the same password again" required maxLength="128" /></div>{confirmPassword && !passwordConfirmationMatches && <small className="ss-password-mismatch">Passwords do not match yet.</small>}</label>}
             {isSignup && !inviteToken && <>
               <label className="ss-auth-field"><span>ORGANIZATION NAME</span><div className="ss-auth-input"><Building2 size={15} /><input value={form.organization_name} onChange={update('organization_name')} placeholder="Company, campus, firm or site group" required minLength="2" maxLength="120" /></div></label>
               <div className="ss-auth-form-row">
@@ -201,18 +261,22 @@ export default function AuthScreen({ onAuthenticated, onDemo }) {
               </div>
             </>}
             {error && <div className="ss-auth-error" role="alert">{error}</div>}
-            <button className="ss-auth-submit" type="submit" disabled={busy}>{busy ? 'Securing your workspace…' : inviteToken ? 'Accept invitation' : isSignup ? 'Create your workspace' : 'Sign in to SyncSpace'} <ArrowRight size={15} /></button>
+            {notice && <div className="ss-auth-success" role="status">{notice}</div>}
+            <button className="ss-auth-submit" type="submit" disabled={busy}>{busy ? 'Working securely…' : inviteToken ? 'Accept invitation' : isPasswordReset ? 'Update password' : isRecoveryRequest ? 'Send reset link' : isSignup ? 'Create your workspace' : 'Sign in to SyncSpace'} <ArrowRight size={15} /></button>
           </form>
 
-          {!inviteToken && <div className="ss-google-auth">
+          {mode === 'login' && !inviteToken && <button className="ss-auth-recovery-link" type="button" onClick={() => changeMode('forgot')}>Forgot password?</button>}
+          {(isRecoveryRequest || isPasswordReset) && <button className="ss-auth-recovery-link" type="button" onClick={backToSignIn}>Back to sign in</button>}
+
+          {mode !== 'forgot' && !inviteToken && !resetToken && <div className="ss-google-auth">
             <div className="ss-auth-divider"><span>OR</span></div>
             {GOOGLE_CLIENT_ID ? <div className="ss-google-button-wrap"><div ref={googleButtonRef} className="ss-google-button" />{googleError && <small className="ss-google-error">{googleError}</small>}</div> : <div className="ss-google-unavailable"><strong>Google sign-in needs setup</strong><small>Configure a Google web client ID to enable it here.</small></div>}
           </div>}
 
-          {!inviteToken && <div className="ss-auth-demo-wrap"><button className="ss-auth-demo-button" type="button" onClick={onDemo}><span><Sparkles size={15} /></span><span><strong>Explore the assignment demo</strong><small>Open a sample campus · no account needed</small></span><ArrowRight size={15} /></button><p>Illustrative data only. You can explore the energy model and try the workspace tools.</p></div>}
+          {mode === 'login' && !inviteToken && !resetToken && <div className="ss-auth-demo-wrap"><button className="ss-auth-demo-button" type="button" onClick={onDemo}><span><Sparkles size={15} /></span><span><strong>Explore the assignment demo</strong><small>Open a sample campus · no account needed</small></span><ArrowRight size={15} /></button><p>Illustrative data only. You can explore the energy model and try the workspace tools.</p></div>}
 
           <div className="ss-auth-assurance"><ShieldCheck size={15} /><span>Private to your organization. Roles are checked on every request.</span></div>
-          {!inviteToken && <p className="ss-auth-switch">{isSignup ? 'Already have a workspace?' : 'New to SyncSpace?'} <button type="button" onClick={() => changeMode(isSignup ? 'login' : 'signup')}>{isSignup ? 'Sign in' : 'Create an organization'}</button></p>}
+          {!inviteToken && !resetToken && !isRecoveryRequest && <p className="ss-auth-switch">{isSignup ? 'Already have a workspace?' : 'New to SyncSpace?'} <button type="button" onClick={() => changeMode(isSignup ? 'login' : 'signup')}>{isSignup ? 'Sign in' : 'Create an organization'}</button></p>}
           <p className="ss-auth-terms">By continuing, you’re creating a secure organization workspace for your team.</p>
         </div>
       </section>

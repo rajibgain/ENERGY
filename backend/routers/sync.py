@@ -1,5 +1,6 @@
 import csv
 import io
+import math
 from datetime import date, datetime
 from pathlib import Path
 
@@ -14,10 +15,13 @@ import schemas
 import services
 from auth_security import AuthContext, require_roles
 from database import get_db
+from rate_limiter import upload_limiter
 
 
 router = APIRouter(prefix="/api/v1", tags=["Facilities & electricity records"])
 MAX_SCHEMATIC_BYTES = 10 * 1024 * 1024
+MAX_SCHEDULE_CSV_ROWS = 1000
+MAX_METER_CSV_ROWS = 20000
 
 
 def _read_schematic(file: UploadFile):
@@ -114,6 +118,7 @@ def upload_site_schematic(
     context: AuthContext = Depends(require_roles("owner", "admin", "manager")),
     db: Session = Depends(get_db),
 ):
+    upload_limiter.check(str(context.user.id))
     site = crud.get_site(db, site_id, context.organization.id)
     if not site:
         raise HTTPException(status_code=404, detail="Location not found in this organization.")
@@ -224,6 +229,7 @@ def upload_schedules_csv(
     context: AuthContext = Depends(require_roles("owner", "admin", "manager")),
     db: Session = Depends(get_db),
 ):
+    upload_limiter.check(str(context.user.id))
     room = crud.get_room(db, room_id=room_id, organization_id=context.organization.id)
     if not room:
         raise HTTPException(status_code=404, detail="Facility zone not found.")
@@ -253,6 +259,11 @@ def upload_schedules_csv(
         active_intervals = list(existing_schedules)
 
         for row_number, row in enumerate(reader, start=2):
+            if row_number > MAX_SCHEDULE_CSV_ROWS + 1:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"CSV files may contain at most {MAX_SCHEDULE_CSV_ROWS} schedule rows.",
+                )
             try:
                 schedule = schemas.ScheduleCreate(
                     day_of_week=row.get(field_map["day_of_week"], "").strip(),
@@ -475,7 +486,7 @@ def _parse_meter_timestamp(raw_value: str) -> datetime:
             return datetime.strptime(raw, fmt)
         except ValueError:
             continue
-    raise ValueError(f"Unrecognized date/time format: '{raw_value}'")
+    raise ValueError("Unrecognized date/time format.")
 
 
 @router.post("/meter-data/upload/", response_model=schemas.MeterUploadResponse)
@@ -484,6 +495,7 @@ def upload_meter_csv(
     context: AuthContext = Depends(require_roles("owner", "admin", "manager")),
     db: Session = Depends(get_db),
 ):
+    upload_limiter.check(str(context.user.id))
     if file.size is not None and file.size > 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="CSV files must be 10 MB or smaller.")
     try:
@@ -517,7 +529,16 @@ def upload_meter_csv(
         readings = []
         warnings = []
 
+        def add_warning(message: str):
+            if len(warnings) < 10:
+                warnings.append(message)
+
         for row_idx, row in enumerate(reader, start=2):
+            if row_idx > MAX_METER_CSV_ROWS + 1:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"CSV files may contain at most {MAX_METER_CSV_ROWS} meter rows.",
+                )
             raw_ts = row.get(header_map[ts_key], "")
             raw_kwh = row.get(header_map[kwh_key], "")
 
@@ -526,17 +547,17 @@ def upload_meter_csv(
 
             try:
                 parsed_ts = _parse_meter_timestamp(raw_ts)
-            except ValueError as err:
-                warnings.append(f"Row {row_idx}: {err}")
+            except ValueError:
+                add_warning(f"Row {row_idx}: invalid timestamp.")
                 continue
 
             try:
                 kwh_val = float(raw_kwh.replace(",", ""))
-                if kwh_val < 0:
-                    warnings.append(f"Row {row_idx}: negative kWh value ignored ({kwh_val})")
+                if not math.isfinite(kwh_val) or kwh_val < 0:
+                    add_warning(f"Row {row_idx}: negative or non-finite kWh value ignored.")
                     continue
             except ValueError:
-                warnings.append(f"Row {row_idx}: invalid numeric value '{raw_kwh}'")
+                add_warning(f"Row {row_idx}: invalid numeric kWh value.")
                 continue
 
             # Optional room association
@@ -546,7 +567,7 @@ def upload_meter_csv(
                 if raw_room_name:
                     matched_room_id = org_rooms.get(raw_room_name.lower())
                     if not matched_room_id:
-                        warnings.append(f"Row {row_idx}: room '{raw_room_name}' not found; assigned to portfolio level.")
+                        add_warning(f"Row {row_idx}: room not found; assigned to portfolio level.")
 
             # Optional interval minutes
             interval_mins = 60
@@ -554,7 +575,11 @@ def upload_meter_csv(
                 try:
                     interval_mins = int(row.get(header_map[interval_key], "60"))
                 except ValueError:
-                    interval_mins = 60
+                    add_warning(f"Row {row_idx}: invalid interval; row ignored.")
+                    continue
+                if interval_mins < 1 or interval_mins > 1440:
+                    add_warning(f"Row {row_idx}: interval must be from 1 to 1440 minutes; row ignored.")
+                    continue
 
             readings.append(models.MeterReading(
                 organization_id=context.organization.id,

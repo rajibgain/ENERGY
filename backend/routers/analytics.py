@@ -11,7 +11,8 @@ import schemas
 import services
 from auth_security import AuthContext, require_roles
 from database import get_db
-from email_service import send_bill_alert, send_email
+from email_service import send_bill_alert, send_energy_gap_alert
+from rate_limiter import alert_limiter
 
 router = APIRouter(prefix="/api/v1", tags=["Analytics, Tasks & Benchmarks"])
 
@@ -462,6 +463,7 @@ def dispatch_automated_alerts(
     2. Scans for facility zones with unusually high modeled energy gaps (>=50 kWh/day).
     Dispatches notifications to workspace owners and admins via configured SMTP.
     """
+    alert_limiter.check(str(context.organization.id))
     org = context.organization
     admin_memberships = (
         db.query(models.Membership)
@@ -513,11 +515,12 @@ def dispatch_automated_alerts(
         waste_kwh = analysis.get("wasted_energy_kwh", 0.0)
         if waste_kwh >= 50.0:
             for recipient in recipients:
-                if send_email(
+                if send_energy_gap_alert(
                     to=recipient,
-                    subject=f"Notice: High energy gap modeled for {room.name} ({waste_kwh} kWh/d) — {org.name}",
-                    body_html=f"<p>Facility zone <strong>{room.name}</strong> has a modeled daily idle energy gap of <strong>{waste_kwh} kWh/day</strong> (₹{analysis.get('financial_loss_inr', 0):,.2f}/day). Please review its operating timetable.</p>",
-                    body_text=f"High energy gap for {room.name}: {waste_kwh} kWh/day.",
+                    org_name=org.name,
+                    room_name=room.name,
+                    waste_kwh=waste_kwh,
+                    daily_loss=analysis.get("financial_loss_inr", 0),
                 ):
                     gap_alerts_sent += 1
 

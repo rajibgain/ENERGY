@@ -10,6 +10,7 @@ import { archiveBillRecord, createBillRecord, createInvitation, errorMessage, fe
 import { ELECTRICITY_DIRECTORY_SOURCES, INDIAN_STATES, STATE_ELECTRICITY_PROVIDERS } from '../data/electricityProviders';
 import { DEMO_TEAM } from '../data/demoWorkspace';
 import { resolveEffectiveTariffRate, roomEstimate, timeToMinutes } from '../utils/energyModel';
+import { serializeCsv } from '../utils/csv';
 import PortfolioMap from './PortfolioMap';
 import EnergyAdvisor from './EnergyAdvisor';
 import ScenarioTools from './ScenarioTools';
@@ -28,6 +29,13 @@ const NAV = [
   { id: 'zones', label: 'Zones & benchmark', number: '07' },
   { id: 'imports', label: 'Schedule import', number: '08' },
   { id: 'bills', label: 'Bill analytics', number: '09' },
+];
+const MOBILE_PRIMARY_NAV = [
+  { id: 'overview', label: 'Home', icon: Zap },
+  { id: 'locations', label: 'Sites', icon: MapPin },
+  { id: 'performance', label: 'Energy', icon: Activity },
+  { id: 'zones', label: 'Zones', icon: Building2 },
+  { id: 'bills', label: 'Bills', icon: CircleDollarSign },
 ];
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const ORGANIZATION_TYPES = ['Company', 'Commercial office', 'Education', 'Healthcare', 'Manufacturing', 'Retail', 'Hospitality', 'Logistics', 'Property portfolio', 'Public sector', 'Nonprofit', 'Other'];
@@ -74,11 +82,7 @@ function makeLine(points, valueKey, chart) {
 }
 
 function downloadCsv(filename, rows) {
-  const csv = rows.map((row) => row.map((value) => {
-    let cell = String(value ?? '');
-    if (/^[=+@\-]/.test(cell)) cell = `'${cell}`;
-    return '"' + cell.replaceAll('"', '""') + '"';
-  }).join(',')).join('\r\n');
+  const csv = serializeCsv(rows);
   const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
   const link = document.createElement('a');
   link.href = url;
@@ -180,7 +184,11 @@ export default function EnergyWorkspace({
   const canManageFacilities = role !== 'staff';
   const canViewBills = role !== 'staff';
   const visibleNav = NAV.filter((item) => (item.id !== 'imports' || canManageFacilities) && (item.id !== 'bills' || canViewBills));
+  const mobilePrimaryNav = MOBILE_PRIMARY_NAV.filter((item) => visibleNav.some((navItem) => navItem.id === item.id));
+  const mobileMoreNav = visibleNav.filter((item) => !MOBILE_PRIMARY_NAV.some((primaryItem) => primaryItem.id === item.id));
   const [activeSection, setActiveSection] = useState('overview');
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const mobileMoreOpenRef = useRef(false);
   const [profileMode, setProfileMode] = useState('today');
   const [search, setSearch] = useState('');
   const [needsAttention, setNeedsAttention] = useState(false);
@@ -219,6 +227,11 @@ export default function EnergyWorkspace({
   const fileRef = useRef(null);
   const searchInputRef = useRef(null);
   const today = useMemo(() => new Date(), []);
+  const pinnedSite = sites.find((site) => site.latitude != null && site.longitude != null
+    && Number.isFinite(Number(site.latitude)) && Number.isFinite(Number(site.longitude)));
+  const sceneLocation = pinnedSite
+    ? `${Math.abs(Number(pinnedSite.latitude)).toFixed(2)}°${Number(pinnedSite.latitude) < 0 ? 'S' : 'N'}  ${Math.abs(Number(pinnedSite.longitude)).toFixed(2)}°${Number(pinnedSite.longitude) < 0 ? 'W' : 'E'}`
+    : `${organization.state.toUpperCase()} · INDIA`;
 
   const profile = useMemo(() => buildProfile(rooms, profileMode), [rooms, profileMode]);
   const rankedRooms = useMemo(() => rooms.map((room) => ({ ...room, estimate: roomEstimate(room, organization.tariffRate, organization.carbonFactor, organization.operatingHours) })).sort((a, b) => b.estimate.wasteKwh - a.estimate.wasteKwh), [rooms, organization]);
@@ -254,15 +267,22 @@ export default function EnergyWorkspace({
   }, [toast]);
 
   useEffect(() => {
+    mobileMoreOpenRef.current = mobileMoreOpen;
+  }, [mobileMoreOpen]);
+
+  useEffect(() => {
     const handleShortcut = (event) => {
       const tag = event.target?.tagName?.toLowerCase();
       if (event.key === '/' && !event.metaKey && !event.ctrlKey && !['input', 'textarea', 'select'].includes(tag)) {
         event.preventDefault();
         searchInputRef.current?.focus();
       }
-      if (event.key === 'Escape' && selectedRoom) {
-        setSelectedRoom(null);
-        setRoomAnalysis(null);
+      if (event.key === 'Escape') {
+        if (mobileMoreOpenRef.current) setMobileMoreOpen(false);
+        if (selectedRoom) {
+          setSelectedRoom(null);
+          setRoomAnalysis(null);
+        }
       }
     };
     document.addEventListener('keydown', handleShortcut);
@@ -270,6 +290,7 @@ export default function EnergyWorkspace({
   }, [selectedRoom]);
 
   const goToSection = (id) => {
+    setMobileMoreOpen(false);
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     setActiveSection(id);
   };
@@ -624,7 +645,9 @@ export default function EnergyWorkspace({
     setTeamError('');
     try {
       const invitation = await createInvitation(inviteDraft);
-      const link = `${window.location.origin}/?invite=${encodeURIComponent(invitation.token)}`;
+      const inviteUrl = new URL(import.meta.env.BASE_URL, window.location.origin);
+      inviteUrl.hash = `invite=${encodeURIComponent(invitation.token)}`;
+      const link = inviteUrl.toString();
       setInviteLink(link);
       setInviteDraft({ email: '', role: 'staff' });
       await loadTeam();
@@ -720,8 +743,8 @@ export default function EnergyWorkspace({
               <div className="ss-cinematic-meta"><span><i />{organization.name}</span><span>{refreshing ? 'Syncing workspace…' : lastUpdated ? 'Updated ' + lastUpdated.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : 'Schedule-based estimates'}<button onClick={onRefresh} disabled={refreshing} aria-label="Refresh workspace data" title="Refresh workspace data" className="ss-cinematic-refresh"><RefreshCw size={12} className={refreshing ? 'ss-spin' : ''} /></button></span></div>
             </div>
             <div className="ss-cinematic-art" aria-hidden="true">
-              <div className="ss-cinematic-coordinate ss-coordinate-one">19°04′ N<br />72°52′ E</div>
-              <div className="ss-cinematic-coordinate ss-coordinate-two">LIVE MODEL&nbsp; / &nbsp;01</div>
+              <div className="ss-cinematic-coordinate ss-coordinate-one">{sceneLocation}<br />{pinnedSite?.name || 'SITE NETWORK'}</div>
+              <div className="ss-cinematic-coordinate ss-coordinate-two">PORTFOLIO&nbsp; / &nbsp;{sites.length.toString().padStart(2, '0')} SITES</div>
               <svg viewBox="0 0 680 490" className="ss-city-scene" role="presentation">
                 <defs>
                   <linearGradient id="ss-city-glow" x1="0" x2="1" y1="1" y2="0"><stop stopColor="#d7ff80" stopOpacity=".12"/><stop offset=".48" stopColor="#d7ff80" stopOpacity=".85"/><stop offset="1" stopColor="#d7ff80" stopOpacity=".08"/></linearGradient>
@@ -742,7 +765,13 @@ export default function EnergyWorkspace({
                 <path className="ss-energy-thread ss-energy-thread-two" d="M62 367C134 367 148 339 202 339s86-36 143-36 75 42 137 42 89-48 137-48" fill="none" stroke="#c5ec86" strokeOpacity=".3" strokeWidth="1"/>
                 <circle className="ss-city-node ss-node-one" cx="208" cy="308" r="4" fill="#d6ff96"/><circle className="ss-city-node ss-node-two" cx="343" cy="250" r="4" fill="#d6ff96"/><circle className="ss-city-node ss-node-three" cx="478" cy="323" r="4" fill="#d6ff96"/>
               </svg>
-              <div className="ss-scene-caption"><span>01—05</span><span>BUILDINGS · ONE PORTFOLIO</span><span>ENERGY MODEL</span></div>
+              <div className="ss-scene-hud">
+                <div className="ss-scene-hud-top"><span><Activity size={11} /> ENERGY SIGNAL</span><i /></div>
+                <div className="ss-scene-hud-label">MODELED DAILY GAP</div>
+                <div className="ss-scene-hud-value">{hasFacilityData ? number(dashboard?.campus_wasted_energy_kwh, 1) : '—'}<small>{hasFacilityData ? 'kWh / day' : 'NO ESTIMATE'}</small></div>
+                <div className="ss-scene-hud-footer"><span><small>LOCATIONS</small><strong>{sites.length.toString().padStart(2, '0')}</strong></span><span><small>ZONES</small><strong>{rooms.length.toString().padStart(2, '0')}</strong></span></div>
+              </div>
+              <div className="ss-scene-caption"><span>{sites.length.toString().padStart(2, '0')}</span><span>LOCATIONS · ONE PORTFOLIO</span><span>SCHEDULE MODEL</span></div>
               <div className="ss-scene-corner" />
             </div>
           </section>
@@ -914,7 +943,13 @@ export default function EnergyWorkspace({
         </div>
       </main>
 
-      <nav className="ss-mobile-nav" aria-label="Mobile navigation" style={{ gridTemplateColumns: `repeat(${visibleNav.length}, minmax(0, 1fr))` }}>{visibleNav.map((item) => <button key={item.id} onClick={() => goToSection(item.id)} className={activeSection === item.id ? 'is-active' : ''}><span>{item.number}</span>{item.id === 'imports' ? 'Import' : item.id === 'bills' ? 'Bills' : item.id === 'simulator' ? 'Scenarios' : item.label}</button>)}</nav>
+      <nav className={'ss-mobile-nav' + (mobileMoreOpen ? ' is-more-open' : '')} aria-label="Mobile navigation" style={{ gridTemplateColumns: `repeat(${mobilePrimaryNav.length + (mobileMoreNav.length ? 1 : 0)}, minmax(0, 1fr))` }}>
+        {mobileMoreOpen && <div className="ss-mobile-more-panel" id="ss-mobile-more-panel" role="group" aria-label="More workspace sections">
+          {mobileMoreNav.map((item) => <button type="button" key={item.id} onClick={() => goToSection(item.id)} className={activeSection === item.id ? 'is-active' : ''}><span>{item.number}</span><strong>{item.id === 'imports' ? 'Schedule import' : item.id === 'simulator' ? 'What-if tools' : item.label}</strong><ArrowRight size={13} /></button>)}
+        </div>}
+        {mobilePrimaryNav.map(({ id, label, icon: Icon }) => <button type="button" key={id} onClick={() => goToSection(id)} className={activeSection === id ? 'is-active' : ''} aria-current={activeSection === id ? 'page' : undefined}><span className="ss-mobile-nav-icon"><Icon size={15} strokeWidth={1.7} /></span><span className="ss-mobile-nav-label">{label}</span></button>)}
+        {mobileMoreNav.length > 0 && <button type="button" className={'ss-mobile-nav-more' + (mobileMoreOpen || mobileMoreNav.some((item) => item.id === activeSection) ? ' is-active' : '')} onClick={() => setMobileMoreOpen((open) => !open)} aria-expanded={mobileMoreOpen} aria-controls="ss-mobile-more-panel"><span className="ss-mobile-nav-icon"><MoreHorizontal size={16} /></span><span className="ss-mobile-nav-label">More</span></button>}
+      </nav>
 
       {zoneModal && <div className="ss-modal-backdrop ss-form-backdrop" onClick={() => !zoneBusy && setZoneModal(false)}>
         <section className="ss-form-modal ss-zone-modal" role="dialog" aria-modal="true" aria-labelledby="ss-zone-create-title" onClick={(event) => event.stopPropagation()}>

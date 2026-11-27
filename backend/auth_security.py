@@ -14,12 +14,23 @@ import models
 from database import get_db
 
 
-COOKIE_NAME = "syncspace_session"
 SESSION_SECONDS = 60 * 60 * 12
-ENVIRONMENT = os.getenv("APP_ENV", "development").lower()
+ENVIRONMENT = os.getenv("APP_ENV", "development").strip().lower()
+if ENVIRONMENT not in {"development", "testing", "production"}:
+    raise RuntimeError("APP_ENV must be development, testing, or production.")
+COOKIE_NAME = "__Host-syncspace_session" if ENVIRONMENT == "production" else "syncspace_session"
 _configured_secret = os.getenv("AUTH_SECRET_KEY")
-if ENVIRONMENT == "production" and (not _configured_secret or len(_configured_secret) < 32):
-    raise RuntimeError("AUTH_SECRET_KEY must be at least 32 characters in production.")
+_placeholder_secret = bool(
+    _configured_secret
+    and _configured_secret.strip().lower().startswith(("replace-with-", "change-me-", "your-secret-"))
+)
+if ENVIRONMENT == "production" and (
+    not _configured_secret
+    or len(_configured_secret.encode("utf-8")) < 32
+    or _placeholder_secret
+    or len(set(_configured_secret)) < 8
+):
+    raise RuntimeError("AUTH_SECRET_KEY must be a non-placeholder random secret of at least 32 bytes in production.")
 _secret_key = (_configured_secret or secrets.token_urlsafe(48)).encode("utf-8")
 
 
@@ -53,13 +64,14 @@ def verify_password(password: str, stored_hash: str) -> bool:
 RESET_TOKEN_SECONDS = 60 * 60  # 1 hour
 
 
-def create_password_reset_token(user_id: int, email: str) -> str:
+def create_password_reset_token(user_id: int, email: str, session_version: int) -> str:
     now = int(time.time())
     header = _b64encode(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode("utf-8"))
     payload = _b64encode(json.dumps({
         "sub": str(user_id),
         "email": email,
         "purpose": "password_reset",
+        "ver": int(session_version),
         "iat": now,
         "exp": now + RESET_TOKEN_SECONDS,
         "jti": secrets.token_urlsafe(12),
@@ -88,12 +100,13 @@ def decode_password_reset_token(token: str) -> dict:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired password reset link.")
 
 
-def create_session_token(user_id: int, organization_id: int) -> str:
+def create_session_token(user_id: int, organization_id: int, session_version: int = 0) -> str:
     now = int(time.time())
     header = _b64encode(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode("utf-8"))
     payload = _b64encode(json.dumps({
         "sub": str(user_id),
         "org": int(organization_id),
+        "ver": int(session_version),
         "iat": now,
         "exp": now + SESSION_SECONDS,
         "jti": secrets.token_urlsafe(12),
@@ -118,10 +131,10 @@ def decode_session_token(token: str) -> dict:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sign in to continue.")
 
 
-def set_session_cookie(response: Response, user_id: int, organization_id: int):
+def set_session_cookie(response: Response, user_id: int, organization_id: int, session_version: int = 0):
     response.set_cookie(
         key=COOKIE_NAME,
-        value=create_session_token(user_id, organization_id),
+        value=create_session_token(user_id, organization_id, session_version),
         httponly=True,
         secure=ENVIRONMENT == "production",
         samesite="lax",
@@ -138,6 +151,16 @@ def clear_session_cookie(response: Response):
         samesite="lax",
         path="/",
     )
+    if ENVIRONMENT == "production":
+        # Clear the prior cookie name during rollout; current production
+        # sessions use the __Host- prefix to prevent subdomain cookie injection.
+        response.delete_cookie(
+            key="syncspace_session",
+            httponly=True,
+            secure=True,
+            samesite="lax",
+            path="/",
+        )
 
 
 @dataclass
@@ -170,6 +193,12 @@ def get_current_context(request: Request, db: Session = Depends(get_db)) -> Auth
     )
     if not membership or not membership.user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="This account no longer has workspace access.")
+    try:
+        token_version = int(claims["ver"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sign in to continue.")
+    if token_version != membership.user.session_version:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="This session is no longer active. Sign in again.")
     return AuthContext(user=membership.user, organization=membership.organization, membership=membership)
 
 

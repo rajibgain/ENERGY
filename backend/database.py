@@ -6,7 +6,15 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-SQLALCHEMY_DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./syncspace.db")
+APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
+if APP_ENV not in {"development", "testing", "production"}:
+    raise RuntimeError("APP_ENV must be development, testing, or production.")
+
+_configured_database_url = os.getenv("DATABASE_URL", "").strip()
+if APP_ENV == "production" and not _configured_database_url:
+    raise RuntimeError("DATABASE_URL must be configured in production.")
+
+SQLALCHEMY_DATABASE_URL = _configured_database_url or "sqlite:///./syncspace.db"
 if SQLALCHEMY_DATABASE_URL.startswith("postgresql://"):
     SQLALCHEMY_DATABASE_URL = SQLALCHEMY_DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
 

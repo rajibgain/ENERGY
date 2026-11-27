@@ -1,3 +1,5 @@
+import io
+
 import pytest
 import models
 
@@ -45,6 +47,17 @@ def test_organization_data_isolation(make_authenticated_client, db_session):
     assert res_a_bill.status_code == 201
     bill_a_id = res_a_bill.json()["id"]
 
+    # Org A creates a private site schematic and meter reading.
+    site_res = client_a.post("/api/v1/sites/", json={"name": "Alpha Site", "state": "Maharashtra"})
+    assert site_res.status_code == 201
+    site_a_id = site_res.json()["id"]
+    schematic = ("plan.png", io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"\x00" * 8), "image/png")
+    assert client_a.post(f"/api/v1/sites/{site_a_id}/schematic/", files={"file": schematic}).status_code == 200
+    meter_csv = ("readings.csv", io.BytesIO(
+        b"timestamp,kwh,room_name\n2026-01-01 09:00,12.5,Alpha Server Room\n"
+    ), "text/csv")
+    assert client_a.post("/api/v1/meter-data/upload/", files={"file": meter_csv}).status_code == 200
+
     # ── Verify Org B Isolation ─────────────────────────────────────────────
 
     # Org B lists rooms: must NOT see Org A's room
@@ -52,6 +65,23 @@ def test_organization_data_isolation(make_authenticated_client, db_session):
     assert res_b_rooms.status_code == 200
     b_room_ids = [r["id"] for r in res_b_rooms.json()]
     assert room_a_id not in b_room_ids
+
+    # An organization cannot associate one of its rooms with another tenant's site.
+    b_room = client_b.post("/api/v1/rooms/", json={"name": "Beta Room", "block": "B", "site_id": None})
+    assert b_room.status_code == 201
+    assert client_b.patch(
+        f"/api/v1/rooms/{b_room.json()['id']}/site/", json={"site_id": site_a_id}
+    ).status_code == 404
+
+    # Sites and private building plans stay within their organization.
+    b_site_ids = [site["id"] for site in client_b.get("/api/v1/sites/").json()]
+    assert site_a_id not in b_site_ids
+    assert client_b.get(f"/api/v1/sites/{site_a_id}/schematic/").status_code == 404
+    assert client_b.delete(f"/api/v1/sites/{site_a_id}/schematic/").status_code == 404
+
+    # Meter records are scoped even when another tenant supplies a known room ID.
+    assert client_b.get("/api/v1/meter-data/readings/").json() == []
+    assert client_b.get(f"/api/v1/meter-data/readings/?room_id={room_a_id}").json() == []
 
     # Org B attempts to access Org A's room analysis: 404
     res_b_waste = client_b.get(f"/api/v1/rooms/{room_a_id}/waste-analysis/")

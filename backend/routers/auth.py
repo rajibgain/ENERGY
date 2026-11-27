@@ -3,10 +3,10 @@ import hashlib
 import os
 import re
 import secrets
-import threading
-import time
+from urllib.parse import quote
+from sqlalchemy import update
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from google.auth import exceptions as google_auth_exceptions
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2 import id_token
@@ -17,9 +17,11 @@ import models
 import schemas
 from auth_security import (
     AuthContext,
+    COOKIE_NAME,
     clear_session_cookie,
     create_password_reset_token,
     decode_password_reset_token,
+    decode_session_token,
     hash_password,
     require_roles,
     set_session_cookie,
@@ -27,11 +29,37 @@ from auth_security import (
 )
 from database import get_db
 from email_service import send_invitation_email, send_password_reset_email
-from rate_limiter import login_limiter
+from rate_limiter import (
+    invitation_accept_limiter,
+    invitation_limiter,
+    login_ip_limiter,
+    login_limiter,
+    password_reset_email_limiter,
+    password_reset_limiter,
+    password_reset_request_limiter,
+    registration_limiter,
+)
 
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication & workspace"])
 EMAIL_PATTERN = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$")
+_configured_frontend_url = os.getenv("FRONTEND_BASE_URL", "").strip().rstrip("/")
+if _configured_frontend_url:
+    FRONTEND_BASE_URL = _configured_frontend_url
+else:
+    _frontend_origins = [value.strip().rstrip("/") for value in os.getenv(
+        "FRONTEND_ORIGINS", "http://127.0.0.1:5173,http://localhost:5173"
+    ).split(",") if value.strip()]
+    FRONTEND_BASE_URL = _frontend_origins[0] if _frontend_origins else "http://127.0.0.1:5173"
+
+
+def _frontend_token_link(kind: str, token: str) -> str:
+    return f"{FRONTEND_BASE_URL}/#{kind}={quote(token, safe='')}"
+_DUMMY_PASSWORD_HASH = hash_password(secrets.token_urlsafe(32))
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
 
 
 def normalized_email(value: str) -> str:
@@ -98,7 +126,8 @@ def _clear_login_limit(key: str):
 
 
 @router.post("/register", response_model=schemas.SessionView, status_code=status.HTTP_201_CREATED)
-def register(payload: schemas.RegisterRequest, response: Response, db: Session = Depends(get_db)):
+def register(payload: schemas.RegisterRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    registration_limiter.check(_client_ip(request))
     email = normalized_email(payload.email)
     if db.query(models.User.id).filter(models.User.email == email).first():
         raise HTTPException(status_code=409, detail="An account with this email already exists. Sign in or use your invitation link.")
@@ -123,12 +152,13 @@ def register(payload: schemas.RegisterRequest, response: Response, db: Session =
         db.rollback()
         raise
 
-    set_session_cookie(response, user.id, organization.id)
+    set_session_cookie(response, user.id, organization.id, user.session_version)
     return session_payload(user, membership)
 
 
 @router.post("/register-invitation", response_model=schemas.SessionView, status_code=status.HTTP_201_CREATED)
-def register_from_invitation(payload: schemas.InvitationRegisterRequest, response: Response, db: Session = Depends(get_db)):
+def register_from_invitation(payload: schemas.InvitationRegisterRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    invitation_accept_limiter.check(_client_ip(request))
     email = normalized_email(payload.email)
     invitation = db.query(models.Invitation).filter(models.Invitation.token_hash == invite_digest(payload.token)).first()
     now = models.utc_now()
@@ -191,13 +221,15 @@ def register_from_invitation(payload: schemas.InvitationRegisterRequest, respons
         db.rollback()
         raise
 
-    set_session_cookie(response, user.id, organization.id)
+    set_session_cookie(response, user.id, organization.id, user.session_version)
     return session_payload(user, membership)
 
 
 @router.post("/google/register", response_model=schemas.SessionView, status_code=status.HTTP_201_CREATED)
 def register_with_google(payload: schemas.GoogleRegisterRequest, response: Response, request: Request, db: Session = Depends(get_db)):
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = _client_ip(request)
+    registration_limiter.check(client_ip)
+    login_ip_limiter.check(client_ip)
     rate_key = f"{client_ip}:google-register"
     _rate_limit_login(rate_key)
     claims = verified_google_identity(payload.credential)
@@ -236,40 +268,66 @@ def register_with_google(payload: schemas.GoogleRegisterRequest, response: Respo
         raise
 
     _clear_login_limit(rate_key)
-    set_session_cookie(response, user.id, organization.id)
+    set_session_cookie(response, user.id, organization.id, user.session_version)
     return session_payload(user, membership)
 
 
 @router.post("/forgot-password")
-def forgot_password(payload: schemas.ForgotPasswordRequest, db: Session = Depends(get_db)):
+def forgot_password(
+    payload: schemas.ForgotPasswordRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     """Initiates a secure password reset flow via SMTP."""
     email = normalized_email(payload.email)
+    password_reset_request_limiter.check(_client_ip(request))
+    password_reset_email_limiter.check(hashlib.sha256(email.encode("utf-8")).hexdigest())
     user = db.query(models.User).filter(models.User.email == email, models.User.is_active.is_(True)).first()
     if user:
-        token = create_password_reset_token(user.id, user.email)
-        reset_link = f"/reset-password?token={token}"
-        send_password_reset_email(to=user.email, user_name=user.full_name, reset_link=reset_link)
+        token = create_password_reset_token(user.id, user.email, user.session_version)
+        reset_link = _frontend_token_link("reset", token)
+        background_tasks.add_task(
+            send_password_reset_email,
+            to=user.email,
+            user_name=user.full_name,
+            reset_link=reset_link,
+        )
     # Always return a generic success message to prevent user enumeration
     return {"message": "If this email is registered, password reset instructions have been sent."}
 
 
 @router.post("/reset-password")
-def reset_password(payload: schemas.ResetPasswordRequest, db: Session = Depends(get_db)):
+def reset_password(payload: schemas.ResetPasswordRequest, request: Request, db: Session = Depends(get_db)):
     """Verifies token and sets a new password."""
+    password_reset_limiter.check(_client_ip(request))
     claims = decode_password_reset_token(payload.token)
-    user_id = int(claims.get("sub"))
+    try:
+        user_id = int(claims["sub"])
+        token_version = int(claims["ver"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid or expired password reset link.")
     user = db.query(models.User).filter(models.User.id == user_id, models.User.is_active.is_(True)).first()
     if not user:
-        raise HTTPException(status_code=404, detail="User account not found or disabled.")
+        raise HTTPException(status_code=400, detail="Invalid or expired password reset link.")
 
-    user.password_hash = hash_password(payload.new_password)
+    new_password_hash = hash_password(payload.new_password)
+    updated = db.execute(
+        update(models.User)
+        .where(models.User.id == user_id, models.User.session_version == token_version)
+        .values(password_hash=new_password_hash, session_version=models.User.session_version + 1)
+    )
+    if updated.rowcount != 1:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Invalid or expired password reset link.")
     db.commit()
     return {"message": "Your password has been successfully updated. Please sign in with your new password."}
 
 
 @router.post("/google/login", response_model=schemas.SessionView)
 def login_with_google(payload: schemas.GoogleLoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = _client_ip(request)
+    login_ip_limiter.check(client_ip)
     rate_key = f"{client_ip}:google-login"
     _rate_limit_login(rate_key)
     claims = verified_google_identity(payload.credential)
@@ -306,19 +364,22 @@ def login_with_google(payload: schemas.GoogleLoginRequest, request: Request, res
         raise HTTPException(status_code=403, detail="No active workspace is assigned to this account. Use a workspace invitation.")
 
     _clear_login_limit(rate_key)
-    set_session_cookie(response, user.id, membership.organization_id)
+    set_session_cookie(response, user.id, membership.organization_id, user.session_version)
     return session_payload(user, membership)
 
 
 @router.post("/login", response_model=schemas.SessionView)
 def login(payload: schemas.LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     email = normalized_email(payload.email)
-    client_ip = request.client.host if request.client else "unknown"
-    limit_key = f"{client_ip}:{email}"
+    client_ip = _client_ip(request)
+    login_ip_limiter.check(client_ip)
+    email_key = hashlib.sha256(email.encode("utf-8")).hexdigest()
+    limit_key = f"{client_ip}:{email_key}"
     _rate_limit_login(limit_key)
 
     user = db.query(models.User).filter(models.User.email == email).first()
-    if not user or not verify_password(payload.password, user.password_hash) or not user.is_active:
+    password_ok = verify_password(payload.password, user.password_hash if user else _DUMMY_PASSWORD_HASH)
+    if not user or not password_ok or not user.is_active:
         raise HTTPException(status_code=401, detail="Email or password is incorrect.")
     membership = (
         db.query(models.Membership)
@@ -331,12 +392,31 @@ def login(payload: schemas.LoginRequest, request: Request, response: Response, d
         raise HTTPException(status_code=403, detail="No active workspace is assigned to this account. Use a workspace invitation.")
 
     _clear_login_limit(limit_key)
-    set_session_cookie(response, user.id, membership.organization_id)
+    set_session_cookie(response, user.id, membership.organization_id, user.session_version)
     return session_payload(user, membership)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-def logout(response: Response):
+def logout(response: Response, request: Request, db: Session = Depends(get_db)):
+    token = request.cookies.get(COOKIE_NAME)
+    if token:
+        try:
+            claims = decode_session_token(token)
+            user_id = int(claims["sub"])
+            token_version = int(claims["ver"])
+        except (HTTPException, KeyError, TypeError, ValueError):
+            claims = None
+        if claims:
+            try:
+                db.execute(
+                    update(models.User)
+                    .where(models.User.id == user_id, models.User.session_version == token_version)
+                    .values(session_version=models.User.session_version + 1)
+                )
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise HTTPException(status_code=503, detail="Session sign-out could not be completed. Try again.")
     clear_session_cookie(response)
 
 
@@ -431,6 +511,7 @@ def create_invitation(
     context: AuthContext = Depends(require_roles("owner", "admin")),
     db: Session = Depends(get_db),
 ):
+    invitation_limiter.check(str(context.organization.id))
     email = normalized_email(payload.email)
     if payload.role == "admin" and context.membership.role != "owner":
         raise HTTPException(status_code=403, detail="Only the owner can invite an admin.")
@@ -464,7 +545,7 @@ def create_invitation(
     db.refresh(invitation)
 
     # Trigger SMTP email if configured
-    invite_url = f"/register-invitation?token={token}"
+    invite_url = _frontend_token_link("invite", token)
     send_invitation_email(
         to=email,
         inviter_name=context.user.full_name,

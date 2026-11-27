@@ -64,6 +64,9 @@ class User(Base):
     password_hash = Column(String(256), nullable=False)
     google_sub = Column(String(255), nullable=True, unique=True, index=True)
     is_active = Column(Boolean, nullable=False, default=True)
+    # Incrementing this value invalidates every session and reset token issued
+    # against the prior credential version (password resets and logout).
+    session_version = Column(Integer, nullable=False, default=0, server_default="0")
     created_at = Column(DateTime, nullable=False, default=utc_now)
 
     memberships = relationship("Membership", back_populates="user", cascade="all, delete-orphan")

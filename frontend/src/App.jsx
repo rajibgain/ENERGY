@@ -260,7 +260,10 @@ export default function App() {
   };
 
   if (checkingSession && !session) return <div className="ss-auth-loading"><span className="ss-brand-mark">✳</span><span>Opening your workspace…</span><button className="ss-auth-loading-demo" onClick={startDemo}>Skip to assignment demo <span aria-hidden="true">→</span></button></div>;
-  if (!session || new URLSearchParams(window.location.search).has('invite')) return <AuthScreen onAuthenticated={(value) => { demoSelected.current = false; setSession(value); }} onDemo={startDemo} />;
+  const queryParams = new URLSearchParams(window.location.search);
+  const fragmentParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  const hasAuthFlowLink = queryParams.has('invite') || queryParams.has('reset') || queryParams.has('token') || fragmentParams.has('invite') || fragmentParams.has('reset');
+  if (!session || hasAuthFlowLink) return <AuthScreen onAuthenticated={(value) => { demoSelected.current = false; setSession(value); }} onDemo={startDemo} />;
 
   return (
     <EnergyWorkspace
