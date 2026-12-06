@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  CheckCircle2, Clock, AlertTriangle, Plus, Check, ChevronRight, User, Calendar, FileText, ArrowUpRight
+  CheckCircle2, Plus, Check, Trash2, User, Calendar
 } from 'lucide-react';
 import { createTask, updateTask, deleteTask } from '../services/api';
 
@@ -49,7 +49,7 @@ export default function TaskManager({ tasks, rooms, organization, onRefresh, isD
       setCreateModal(false);
       setToast('Audit task created.');
       if (onRefresh) await onRefresh();
-    } catch (err) {
+    } catch {
       setToast('Failed to create task.');
     } finally {
       setBusy(false);
@@ -61,8 +61,23 @@ export default function TaskManager({ tasks, rooms, organization, onRefresh, isD
     try {
       await updateTask(task.id, { status: nextStatus });
       if (onRefresh) await onRefresh();
-    } catch (err) {
+    } catch {
       setToast('Failed to update status.');
+    }
+  };
+
+  const handleDelete = async (task) => {
+    if (!window.confirm(`Delete audit task "${task.title}"?`)) return;
+    if (isDemo) {
+      setToast('Task deletion is disabled in demo mode.');
+      return;
+    }
+    try {
+      await deleteTask(task.id);
+      setToast('Audit task deleted.');
+      if (onRefresh) await onRefresh();
+    } catch {
+      setToast('Failed to delete task.');
     }
   };
 
@@ -94,7 +109,7 @@ export default function TaskManager({ tasks, rooms, organization, onRefresh, isD
       setVerifyReadings({ before_kwh: '', after_kwh: '' });
       setToast('Verified meter savings logged successfully!');
       if (onRefresh) await onRefresh();
-    } catch (err) {
+    } catch {
       setToast('Failed to log verification.');
     } finally {
       setBusy(false);
@@ -255,6 +270,15 @@ export default function TaskManager({ tasks, rooms, organization, onRefresh, isD
                         Start Task
                       </button>
                     )}
+                    <button
+                      type="button"
+                      className="ss-btn-subtle"
+                      style={{ fontSize: '11px', padding: '4px 10px', color: '#943216' }}
+                      onClick={() => handleDelete(task)}
+                      aria-label={`Delete ${task.title}`}
+                    >
+                      <Trash2 size={12} /> Delete
+                    </button>
                   </div>
                 )}
               </div>

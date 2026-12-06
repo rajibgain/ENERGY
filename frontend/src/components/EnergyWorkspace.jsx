@@ -4,9 +4,9 @@ import {
   CheckCircle2, ChevronDown, ChevronRight, CircleDollarSign, CircleHelp,
   Clock3, CreditCard, Download, ExternalLink, FileDown, FileText, Leaf,
   MapPin, Mail, MoreHorizontal, Plus, RefreshCw, Search, ShieldCheck, Sun,
-  UploadCloud, X, Zap, Users, LogOut, Copy, UserPlus,
+  Trash2, UploadCloud, X, Zap, Users, LogOut, Copy, UserPlus,
 } from 'lucide-react';
-import { archiveBillRecord, createBillRecord, createInvitation, errorMessage, fetchInvitations, fetchMembers, fetchRoomAnalysis, recordBillPayment, revokeInvitation, suspendMember, updateMember, uploadScheduleCSV } from '../services/api';
+import { archiveBillRecord, createBillRecord, createInvitation, dispatchAlerts, errorMessage, fetchInvitations, fetchMembers, fetchRoomAnalysis, recordBillPayment, revokeInvitation, suspendMember, updateMember, uploadScheduleCSV } from '../services/api';
 import { ELECTRICITY_DIRECTORY_SOURCES, INDIAN_STATES, STATE_ELECTRICITY_PROVIDERS } from '../data/electricityProviders';
 import { DEMO_TEAM } from '../data/demoWorkspace';
 import { resolveEffectiveTariffRate, roomEstimate, timeToMinutes } from '../utils/energyModel';
@@ -175,7 +175,8 @@ function Metric({ icon: Icon, label, value, unit, detail }) {
 
 export default function EnergyWorkspace({
   dashboard, rooms, billRecords, setBillRecords, sites,
-  onCreateRoom, onCreateSite, onUpdateSite, onUploadSchematic, onClearSchematic, onMoveRoom,
+  onCreateRoom, onUpdateRoom, onDeleteRoom, onAddAppliance, onDeleteAppliance, onAddSchedule, onDeleteSchedule,
+  onCreateSite, onUpdateSite, onUploadSchematic, onClearSchematic, onMoveRoom,
   isOnline, isDemo, refreshing, lastUpdated, dataError, onRefresh,
   organization, onOrganizationChange, user, role, onLogout,
   applianceTemplates = [], meterSummary = null, tasks = [], billTrends = [], forecast = null
@@ -193,7 +194,14 @@ export default function EnergyWorkspace({
   const [search, setSearch] = useState('');
   const [needsAttention, setNeedsAttention] = useState(false);
   const [methodologyOpen, setMethodologyOpen] = useState(false);
-  const [selectedRoom, setSelectedRoom] = useState(null);
+  const [selectedRoomId, setSelectedRoomId] = useState(null);
+  const selectedRoom = useMemo(() => rooms.find((room) => room.id === selectedRoomId) || null, [rooms, selectedRoomId]);
+  const [drawerBusy, setDrawerBusy] = useState(false);
+  const [editingRoomMeta, setEditingRoomMeta] = useState(false);
+  const [roomMetaDraft, setRoomMetaDraft] = useState({ name: '', block: '', zone_type: 'office', area_sqm: '50' });
+  const [newAppliance, setNewAppliance] = useState({ name: '', power_watts: '', load_factor: '1', standby_watts: '0' });
+  const [newSchedule, setNewSchedule] = useState({ day_of_week: 'Monday', start_time: '09:00', end_time: '17:00' });
+  const [alertsBusy, setAlertsBusy] = useState(false);
   const [benchmarkingRoom, setBenchmarkingRoom] = useState(null);
   const [roomAnalysis, setRoomAnalysis] = useState(null);
   const [analyzing, setAnalyzing] = useState(false);
@@ -480,6 +488,150 @@ export default function EnergyWorkspace({
       setToast(error.response?.data?.detail || 'Upload failed. Check the file format and try again.');
     } finally {
       setUploading(false);
+    }
+  };
+
+  const openRoomDrawer = (room) => {
+    setSelectedRoomId(room.id);
+    setRoomAnalysis(null);
+    setEditingRoomMeta(false);
+    setRoomMetaDraft({
+      name: room.name || '',
+      block: room.block || '',
+      zone_type: room.zone_type || 'office',
+      area_sqm: String(room.area_sqm || 50),
+    });
+    setNewAppliance({ name: '', power_watts: '', load_factor: '1', standby_watts: '0' });
+    setNewSchedule({ day_of_week: 'Monday', start_time: '09:00', end_time: '17:00' });
+  };
+
+  const closeRoomDrawer = () => {
+    setSelectedRoomId(null);
+    setRoomAnalysis(null);
+    setEditingRoomMeta(false);
+  };
+
+  const handleSaveRoomMeta = async (event) => {
+    event.preventDefault();
+    if (!selectedRoom || !onUpdateRoom) return;
+    setDrawerBusy(true);
+    try {
+      await onUpdateRoom(selectedRoom.id, {
+        name: roomMetaDraft.name.trim(),
+        block: roomMetaDraft.block.trim(),
+        zone_type: roomMetaDraft.zone_type,
+        area_sqm: Number(roomMetaDraft.area_sqm) || 50,
+      });
+      if (!isDemo) await onRefresh();
+      setEditingRoomMeta(false);
+      setToast('Zone details updated.');
+    } catch (error) {
+      setToast(errorMessage(error, 'Could not update zone details.'));
+    } finally {
+      setDrawerBusy(false);
+    }
+  };
+
+  const handleRemoveRoom = async () => {
+    if (!selectedRoom || !onDeleteRoom) return;
+    if (!window.confirm(`Delete zone "${selectedRoom.name}" and all its equipment and schedules?`)) return;
+    setDrawerBusy(true);
+    try {
+      await onDeleteRoom(selectedRoom.id);
+      closeRoomDrawer();
+      if (!isDemo) await onRefresh();
+      setToast('Zone deleted.');
+    } catch (error) {
+      setToast(errorMessage(error, 'Could not delete this zone.'));
+    } finally {
+      setDrawerBusy(false);
+    }
+  };
+
+  const handleDrawerAddAppliance = async (event) => {
+    event.preventDefault();
+    if (!selectedRoom || !onAddAppliance) return;
+    const power = Number(newAppliance.power_watts);
+    const lf = Number(newAppliance.load_factor);
+    const standby = Number(newAppliance.standby_watts);
+    if (!newAppliance.name.trim() || !(power > 0) || lf < 0.05 || lf > 1 || standby < 0 || standby > power * lf) {
+      setToast('Enter valid equipment power, load factor (0.05–1), and standby watts.');
+      return;
+    }
+    setDrawerBusy(true);
+    try {
+      await onAddAppliance(selectedRoom.id, {
+        name: newAppliance.name.trim(),
+        power_watts: power,
+        load_factor: lf,
+        standby_watts: standby,
+      });
+      setNewAppliance({ name: '', power_watts: '', load_factor: '1', standby_watts: '0' });
+      if (!isDemo) await onRefresh();
+      setToast('Equipment added to zone.');
+    } catch (error) {
+      setToast(errorMessage(error, 'Could not add equipment.'));
+    } finally {
+      setDrawerBusy(false);
+    }
+  };
+
+  const handleDrawerDeleteAppliance = async (applianceId) => {
+    if (!selectedRoom || !onDeleteAppliance) return;
+    setDrawerBusy(true);
+    try {
+      await onDeleteAppliance(selectedRoom.id, applianceId);
+      if (!isDemo) await onRefresh();
+      setToast('Equipment removed.');
+    } catch (error) {
+      setToast(errorMessage(error, 'Could not remove equipment.'));
+    } finally {
+      setDrawerBusy(false);
+    }
+  };
+
+  const handleDrawerAddSchedule = async (event) => {
+    event.preventDefault();
+    if (!selectedRoom || !onAddSchedule) return;
+    setDrawerBusy(true);
+    try {
+      await onAddSchedule(selectedRoom.id, newSchedule);
+      if (!isDemo) await onRefresh();
+      setToast('Schedule slot added.');
+    } catch (error) {
+      setToast(errorMessage(error, 'Could not add schedule slot.'));
+    } finally {
+      setDrawerBusy(false);
+    }
+  };
+
+  const handleDrawerDeleteSchedule = async (scheduleId) => {
+    if (!selectedRoom || !onDeleteSchedule) return;
+    setDrawerBusy(true);
+    try {
+      await onDeleteSchedule(selectedRoom.id, scheduleId);
+      if (!isDemo) await onRefresh();
+      setToast('Schedule entry removed.');
+    } catch (error) {
+      setToast(errorMessage(error, 'Could not remove schedule entry.'));
+    } finally {
+      setDrawerBusy(false);
+    }
+  };
+
+  const triggerAlertsDispatch = async () => {
+    if (isDemo) {
+      setToast('Email alerts are disabled in demo mode.');
+      return;
+    }
+    setAlertsBusy(true);
+    try {
+      const result = await dispatchAlerts();
+      setToast(result?.message || 'Alert scan completed.');
+    } catch (error) {
+      setToast(errorMessage(error, 'Could not dispatch alerts.'));
+    } finally {
+      setAlertsBusy(false);
     }
   };
 
@@ -811,7 +963,7 @@ export default function EnergyWorkspace({
             onUploadSchematic={onUploadSchematic}
             onClearSchematic={onClearSchematic}
             onMoveRoom={onMoveRoom}
-            onSelectRoom={(room) => { setSelectedRoom(room); setRoomAnalysis(null); }}
+            onSelectRoom={openRoomDrawer}
           />
 
           <div className="ss-section-caption"><span>READ THE PATTERN</span><span>01 — 05</span></div>
@@ -820,7 +972,7 @@ export default function EnergyWorkspace({
             <aside className="ss-card ss-opportunity ss-action-center">
               <div className="ss-card-heading ss-opportunity-heading"><div><div className="ss-kicker"><span className="ss-kicker-dot" /> RULE-BASED ACTION CENTER</div><h2>Good places to start.</h2></div><span className="ss-opportunity-icon"><Sun size={17} /></span></div>
               <p className="ss-opportunity-copy">Zones with the largest schedule-based energy gaps, ranked by estimated daily impact.</p>
-              {actionOpportunities.length ? <div className="ss-action-list">{actionOpportunities.map((room, index) => <button className="ss-action-item" key={room.id} onClick={() => { setSelectedRoom(room); setRoomAnalysis(null); goToSection('zones'); }}><span className="ss-action-rank">0{index + 1}</span><span className="ss-action-copy"><strong>Review schedule</strong><small>{room.name} · {room.block}</small></span><span className="ss-action-impact"><strong>{number(room.estimate.wasteKwh, 1)} <small>kWh/d</small></strong><em>₹{number(room.estimate.cost, 0)}/day</em></span><ArrowUpRight size={14} /></button>)}</div> : <div className="ss-opportunity-empty"><span className="ss-empty-mark"><Check size={19} /></span><strong>{rooms.length ? 'No gaps modeled.' : 'No facility data yet.'}</strong><p>{rooms.length ? 'Add or update operating schedules and equipment ratings to build the action list.' : 'Create a zone with your equipment, then import its timetable to get started.'}</p>{canManageFacilities && rooms.length > 0 && <button className="ss-text-action" onClick={() => goToSection('imports')}>Import a schedule <ArrowRight size={14} /></button>}</div>}
+              {actionOpportunities.length ? <div className="ss-action-list">{actionOpportunities.map((room, index) => <button className="ss-action-item" key={room.id} onClick={() => { openRoomDrawer(room); goToSection('zones'); }}><span className="ss-action-rank">0{index + 1}</span><span className="ss-action-copy"><strong>Review schedule</strong><small>{room.name} · {room.block}</small></span><span className="ss-action-impact"><strong>{number(room.estimate.wasteKwh, 1)} <small>kWh/d</small></strong><em>₹{number(room.estimate.cost, 0)}/day</em></span><ArrowUpRight size={14} /></button>)}</div> : <div className="ss-opportunity-empty"><span className="ss-empty-mark"><Check size={19} /></span><strong>{rooms.length ? 'No gaps modeled.' : 'No facility data yet.'}</strong><p>{rooms.length ? 'Add or update operating schedules and equipment ratings to build the action list.' : 'Create a zone with your equipment, then import its timetable to get started.'}</p>{canManageFacilities && rooms.length > 0 && <button className="ss-text-action" onClick={() => goToSection('imports')}>Import a schedule <ArrowRight size={14} /></button>}</div>}
               <div className="ss-opportunity-foot"><span><Clock3 size={12} /> Active less standby load × idle hours · not meter-verified</span><button className="ss-methodology-link" onClick={() => setMethodologyOpen(true)}>How it works <ArrowRight size={11} /></button></div>
             </aside>
           </div>
@@ -861,7 +1013,7 @@ export default function EnergyWorkspace({
                 {filteredRooms.map((room, index) => {
                   const estimate = roomEstimate(room, organization.tariffRate, organization.carbonFactor, organization.operatingHours);
                   const attention = estimate.idleHours > 0 || !(room.schedules || []).length;
-                  return <tr key={room.id} onClick={() => { setSelectedRoom(room); setRoomAnalysis(null); }} tabIndex="0" onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') setSelectedRoom(room); }}>
+                  return <tr key={room.id} onClick={() => openRoomDrawer(room)} tabIndex="0" onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') openRoomDrawer(room); }}>
                     <td><span className="ss-table-index">{String(index + 1).padStart(2, '0')}</span><span className="ss-zone-name"><strong>{room.name}</strong><small>{room.block}</small></span></td>
                     <td><strong>{number(estimate.connectedKw, 2)} <small>kW</small></strong></td>
                     <td><span className="ss-schedule-count"><span />{(room.schedules || []).length} {(room.schedules || []).length === 1 ? 'entry' : 'entries'}</span></td>
@@ -913,7 +1065,15 @@ export default function EnergyWorkspace({
             <div className="ss-section-caption"><span>INDIA · ELECTRICITY</span><span>05 — BBPS</span></div>
             <div className="ss-bills-heading">
               <div><div className="ss-kicker"><span className="ss-kicker-dot" /> BILLING & RECORDS</div><h2>Every bill.<br /><em>Accounted for.</em></h2><p>Bring state utilities and private providers into one electricity ledger for this workspace.</p></div>
-              <div className="ss-bills-heading-actions"><button className="ss-button ss-button-quiet" onClick={exportBillRecords}><Download size={15} /> Export records</button><button className="ss-button ss-button-primary" onClick={() => setBillModal('add')}><Plus size={15} /> Add bill record</button></div>
+              <div className="ss-bills-heading-actions">
+                {canManageWorkspace && (
+                  <button className="ss-button ss-button-quiet" onClick={triggerAlertsDispatch} disabled={alertsBusy} title="Email admins about bills due within 7 days and zones with ≥50 kWh/day gap">
+                    <Mail size={15} /> {alertsBusy ? 'Sending…' : 'Send alerts'}
+                  </button>
+                )}
+                <button className="ss-button ss-button-quiet" onClick={exportBillRecords}><Download size={15} /> Export records</button>
+                <button className="ss-button ss-button-primary" onClick={() => setBillModal('add')}><Plus size={15} /> Add bill record</button>
+              </div>
             </div>
 
             <BillAnalyticsView billTrends={billTrends} forecast={forecast} organization={organization} />
@@ -963,10 +1123,13 @@ export default function EnergyWorkspace({
               <select value={zoneDraft.zone_type || 'office'} onChange={(event) => setZoneDraft({ ...zoneDraft, zone_type: event.target.value })}>
                 <option value="office">Commercial Office</option>
                 <option value="classroom">Classroom / Lecture Hall</option>
-                <option value="laboratory">Laboratory / Research</option>
-                <option value="auditorium">Auditorium / Conference</option>
-                <option value="library">Library / Reading Hall</option>
-                <option value="cafeteria">Cafeteria / Dining</option>
+                <option value="lab">Laboratory / Research</option>
+                <option value="education">Educational Campus Space</option>
+                <option value="it_datacenter">IT / Server Room</option>
+                <option value="hospital">Healthcare / Hospital</option>
+                <option value="hotel">Hospitality / Hotel</option>
+                <option value="retail">Retail / Mall</option>
+                <option value="warehouse">Warehouse / Storage</option>
                 <option value="general">General Space</option>
               </select>
             </label>
@@ -1101,16 +1264,107 @@ export default function EnergyWorkspace({
         </section>
       </div>}
 
-      {selectedRoom && <div className="ss-modal-backdrop" onClick={() => { setSelectedRoom(null); setRoomAnalysis(null); }}>
+      {selectedRoom && <div className="ss-modal-backdrop" onClick={closeRoomDrawer}>
         <section className="ss-room-drawer" role="dialog" aria-modal="true" aria-labelledby="ss-drawer-title" onClick={(event) => event.stopPropagation()}>
-          <div className="ss-drawer-top"><span className="ss-kicker"><span className="ss-kicker-dot" /> ZONE DETAIL</span><button className="ss-icon-button" aria-label="Close zone details" onClick={() => { setSelectedRoom(null); setRoomAnalysis(null); }}><X size={17} /></button></div>
-          <div className="ss-drawer-title-row"><span className="ss-zone-initial ss-zone-initial-large">{selectedRoom.name.charAt(0)}</span><div><h2 id="ss-drawer-title">{selectedRoom.name}</h2><p>{selectedRoom.block}</p></div></div>
+          <div className="ss-drawer-top">
+            <span className="ss-kicker"><span className="ss-kicker-dot" /> ZONE DETAIL</span>
+            <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+              {canManageFacilities && (
+                <>
+                  <button type="button" className="ss-btn-subtle" style={{ fontSize: '11px', padding: '4px 8px' }} onClick={() => setEditingRoomMeta((v) => !v)} disabled={drawerBusy}>
+                    {editingRoomMeta ? 'Cancel edit' : 'Edit zone'}
+                  </button>
+                  <button type="button" className="ss-icon-button" aria-label="Delete zone" title="Delete zone" onClick={handleRemoveRoom} disabled={drawerBusy} style={{ color: '#b54724' }}>
+                    <Trash2 size={15} />
+                  </button>
+                </>
+              )}
+              <button className="ss-icon-button" aria-label="Close zone details" onClick={closeRoomDrawer}><X size={17} /></button>
+            </div>
+          </div>
+
+          {editingRoomMeta ? (
+            <form onSubmit={handleSaveRoomMeta} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', margin: '10px 0 14px', padding: '12px', background: '#f5f5ee', borderRadius: '8px' }}>
+              <label className="ss-form-field"><span>ZONE NAME</span><input required value={roomMetaDraft.name} onChange={(e) => setRoomMetaDraft({ ...roomMetaDraft, name: e.target.value })} /></label>
+              <label className="ss-form-field"><span>BLOCK</span><input required value={roomMetaDraft.block} onChange={(e) => setRoomMetaDraft({ ...roomMetaDraft, block: e.target.value })} /></label>
+              <label className="ss-form-field"><span>ZONE TYPE</span>
+                <select value={roomMetaDraft.zone_type} onChange={(e) => setRoomMetaDraft({ ...roomMetaDraft, zone_type: e.target.value })}>
+                  <option value="office">Commercial Office</option>
+                  <option value="classroom">Classroom</option>
+                  <option value="lab">Laboratory</option>
+                  <option value="education">Educational Space</option>
+                  <option value="it_datacenter">IT / Server Room</option>
+                  <option value="hospital">Healthcare</option>
+                  <option value="hotel">Hospitality</option>
+                  <option value="retail">Retail</option>
+                  <option value="warehouse">Warehouse</option>
+                  <option value="general">General</option>
+                </select>
+              </label>
+              <label className="ss-form-field"><span>AREA (m²)</span><input type="number" min="1" step="any" required value={roomMetaDraft.area_sqm} onChange={(e) => setRoomMetaDraft({ ...roomMetaDraft, area_sqm: e.target.value })} /></label>
+              <div style={{ gridColumn: 'span 2', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                <button type="submit" className="ss-button ss-button-primary" disabled={drawerBusy}>{drawerBusy ? 'Saving…' : 'Save changes'}</button>
+              </div>
+            </form>
+          ) : (
+            <div className="ss-drawer-title-row"><span className="ss-zone-initial ss-zone-initial-large">{selectedRoom.name.charAt(0)}</span><div><h2 id="ss-drawer-title">{selectedRoom.name}</h2><p>{selectedRoom.block}{selectedRoom.area_sqm ? ` · ${selectedRoom.area_sqm} m²` : ''}</p></div></div>
+          )}
+
           <div className="ss-drawer-stats"><div><span>Connected load</span><strong>{number(roomEstimate(selectedRoom, organization.tariffRate, organization.carbonFactor, organization.operatingHours).connectedKw, 2)} kW</strong></div><div><span>Schedules</span><strong>{(selectedRoom.schedules || []).length}</strong></div><div><span>Daily gap estimate</span><strong>{number(roomEstimate(selectedRoom, organization.tariffRate, organization.carbonFactor, organization.operatingHours).wasteKwh, 1)} kWh</strong></div></div>
-          <div className="ss-drawer-section"><div className="ss-drawer-section-head"><h3>Equipment</h3><span>{(selectedRoom.appliances || []).length} items</span></div>{!(selectedRoom.appliances || []).length ? <p className="ss-drawer-empty">No equipment has been added for this zone.</p> : selectedRoom.appliances.map((appliance, index) => <div className="ss-equipment-row" key={appliance.id || appliance.name + index}><span className="ss-equipment-icon"><Zap size={14} /></span><strong>{appliance.name}</strong><span>{number(appliance.power_watts, 0)} W · LF {number(appliance.load_factor ?? 1, 2)} · {number(appliance.standby_watts ?? 0, 0)} W standby</span></div>)}</div>
-          <div className="ss-drawer-section"><div className="ss-drawer-section-head"><h3>Timetable</h3><span>{(selectedRoom.schedules || []).length} entries</span></div>{!(selectedRoom.schedules || []).length ? <p className="ss-drawer-empty">No timetable yet. Import one below to model this zone.</p> : selectedRoom.schedules.map((schedule, index) => <div className="ss-schedule-row" key={schedule.id || schedule.day_of_week + schedule.start_time + index}><span>{String(schedule.day_of_week || 'Day').slice(0, 3)}</span><strong>{String(schedule.start_time).slice(0, 5)} — {String(schedule.end_time).slice(0, 5)}</strong></div>)}</div>
+
+          <div className="ss-drawer-section">
+            <div className="ss-drawer-section-head"><h3>Equipment</h3><span>{(selectedRoom.appliances || []).length} items</span></div>
+            {!(selectedRoom.appliances || []).length ? <p className="ss-drawer-empty">No equipment has been added for this zone.</p> : selectedRoom.appliances.map((appliance, index) => (
+              <div className="ss-equipment-row" key={appliance.id || appliance.name + index}>
+                <span className="ss-equipment-icon"><Zap size={14} /></span>
+                <strong>{appliance.name}</strong>
+                <span>{number(appliance.power_watts, 0)} W · LF {number(appliance.load_factor ?? 1, 2)} · {number(appliance.standby_watts ?? 0, 0)} W standby</span>
+                {canManageFacilities && appliance.id && (
+                  <button type="button" className="ss-icon-button" aria-label={`Remove ${appliance.name}`} title="Remove equipment" onClick={() => handleDrawerDeleteAppliance(appliance.id)} disabled={drawerBusy} style={{ marginLeft: 'auto', color: '#943216' }}>
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+            ))}
+            {canManageFacilities && (
+              <form onSubmit={handleDrawerAddAppliance} style={{ display: 'grid', gridTemplateColumns: '1fr 80px 70px 70px auto', gap: '6px', marginTop: '10px', alignItems: 'end' }}>
+                <input required placeholder="Add equipment name" value={newAppliance.name} onChange={(e) => setNewAppliance({ ...newAppliance, name: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', borderRadius: '6px', border: '1px solid #d5d8cb' }} />
+                <input type="number" required min="1" step="any" placeholder="Watts" title="Rated watts" value={newAppliance.power_watts} onChange={(e) => setNewAppliance({ ...newAppliance, power_watts: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', borderRadius: '6px', border: '1px solid #d5d8cb' }} />
+                <input type="number" required min="0.05" max="1" step="0.05" placeholder="LF" title="Load factor (0.05–1)" value={newAppliance.load_factor} onChange={(e) => setNewAppliance({ ...newAppliance, load_factor: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', borderRadius: '6px', border: '1px solid #d5d8cb' }} />
+                <input type="number" required min="0" step="any" placeholder="Idle W" title="Standby watts" value={newAppliance.standby_watts} onChange={(e) => setNewAppliance({ ...newAppliance, standby_watts: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', borderRadius: '6px', border: '1px solid #d5d8cb' }} />
+                <button type="submit" className="ss-btn-subtle" style={{ padding: '6px 10px', fontSize: '11px' }} disabled={drawerBusy}><Plus size={12} /> Add</button>
+              </form>
+            )}
+          </div>
+
+          <div className="ss-drawer-section">
+            <div className="ss-drawer-section-head"><h3>Timetable</h3><span>{(selectedRoom.schedules || []).length} entries</span></div>
+            {!(selectedRoom.schedules || []).length ? <p className="ss-drawer-empty">No timetable yet. Add a slot below or import a CSV.</p> : selectedRoom.schedules.map((schedule, index) => (
+              <div className="ss-schedule-row" key={schedule.id || schedule.day_of_week + schedule.start_time + index}>
+                <span>{String(schedule.day_of_week || 'Day').slice(0, 3)}</span>
+                <strong>{String(schedule.start_time).slice(0, 5)} — {String(schedule.end_time).slice(0, 5)}</strong>
+                {canManageFacilities && schedule.id && (
+                  <button type="button" className="ss-icon-button" aria-label="Delete schedule slot" title="Remove slot" onClick={() => handleDrawerDeleteSchedule(schedule.id)} disabled={drawerBusy} style={{ marginLeft: 'auto', color: '#943216' }}>
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+            ))}
+            {canManageFacilities && (
+              <form onSubmit={handleDrawerAddSchedule} style={{ display: 'grid', gridTemplateColumns: '1fr 90px 90px auto', gap: '6px', marginTop: '10px', alignItems: 'center' }}>
+                <select value={newSchedule.day_of_week} onChange={(e) => setNewSchedule({ ...newSchedule, day_of_week: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', borderRadius: '6px', border: '1px solid #d5d8cb' }}>
+                  {['Everyday', ...WEEKDAYS].map((d) => <option key={d} value={d}>{d}</option>)}
+                </select>
+                <input type="time" required value={newSchedule.start_time} onChange={(e) => setNewSchedule({ ...newSchedule, start_time: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', borderRadius: '6px', border: '1px solid #d5d8cb' }} />
+                <input type="time" required value={newSchedule.end_time} onChange={(e) => setNewSchedule({ ...newSchedule, end_time: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', borderRadius: '6px', border: '1px solid #d5d8cb' }} />
+                <button type="submit" className="ss-btn-subtle" style={{ padding: '6px 10px', fontSize: '11px' }} disabled={drawerBusy}><Plus size={12} /> Slot</button>
+              </form>
+            )}
+          </div>
+
           {roomAnalysis && <div className="ss-analysis-result"><span>DAILY FACILITY ESTIMATE</span><strong>{number(roomAnalysis.wasteKwh ?? roomAnalysis.wasted_energy_kwh, 2)} kWh</strong><p>Potential idle-time waste · ₹{number(roomAnalysis.cost ?? roomAnalysis.financial_loss_inr, 0)} per day at the configured tariff.</p></div>}
           <button className="ss-button ss-button-primary ss-analyze-button" onClick={analyzeRoom} disabled={analyzing}>{analyzing ? <><RefreshCw size={14} className="ss-spin" /> Calculating</> : <>Calculate zone estimate <ArrowRight size={14} /></>}</button>
-          {canManageFacilities && <button className="ss-drawer-import" onClick={() => { setSelectedRoom(null); setRoomAnalysis(null); setImportRoomId(String(selectedRoom.id)); goToSection('imports'); }}>Import timetable for this zone <ArrowRight size={13} /></button>}
+          {canManageFacilities && <button className="ss-drawer-import" onClick={() => { const roomId = selectedRoom.id; closeRoomDrawer(); setImportRoomId(String(roomId)); goToSection('imports'); }}>Import timetable CSV for this zone <ArrowRight size={13} /></button>}
         </section>
       </div>}
 
@@ -1119,6 +1373,7 @@ export default function EnergyWorkspace({
         <Suspense fallback={null}>
           <ZoneBenchmarkingModal
             room={benchmarkingRoom}
+            organization={organization}
             onClose={() => setBenchmarkingRoom(null)}
             isDemo={isDemo}
           />

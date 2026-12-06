@@ -270,6 +270,14 @@ class RoomCreate(RoomBase):
     appliances: list[ApplianceBase] = Field(default_factory=list, max_length=50)
 
 
+class RoomUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    block: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    site_id: Optional[int] = Field(default=None, gt=0)
+    zone_type: Optional[str] = Field(default=None, min_length=1, max_length=60)
+    area_sqm: Optional[float] = Field(default=None, gt=0, le=1_000_000)
+
+
 class RoomSiteUpdate(BaseModel):
     site_id: int = Field(gt=0)
 

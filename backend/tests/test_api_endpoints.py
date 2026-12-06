@@ -70,3 +70,55 @@ def test_meter_data_csv_upload_and_summary(auth_client):
     summary_data = summary_res.json()
     assert "monthly_data" in summary_data
     assert summary_data["total_measured_kwh"] > 0
+
+
+def test_zone_appliance_and_schedule_lifecycle(auth_client):
+    create_res = auth_client.post(
+        "/api/v1/rooms/",
+        json={
+            "name": "Seminar Hall",
+            "block": "East Wing",
+            "zone_type": "classroom",
+            "area_sqm": 80.0,
+            "appliances": [],
+        },
+    )
+    assert create_res.status_code == 201
+    room_id = create_res.json()["id"]
+
+    # Update zone metadata
+    patch_res = auth_client.patch(
+        f"/api/v1/rooms/{room_id}/",
+        json={"name": "Seminar Hall A", "area_sqm": 95.0},
+    )
+    assert patch_res.status_code == 200
+    assert patch_res.json()["name"] == "Seminar Hall A"
+    assert patch_res.json()["area_sqm"] == 95.0
+
+    # Add and delete appliance
+    app_res = auth_client.post(
+        f"/api/v1/rooms/{room_id}/appliances/",
+        json={"name": "Projector", "power_watts": 320.0, "load_factor": 0.9, "standby_watts": 5.0},
+    )
+    assert app_res.status_code == 201
+    app_id = app_res.json()["id"]
+
+    del_app = auth_client.delete(f"/api/v1/rooms/{room_id}/appliances/{app_id}")
+    assert del_app.status_code == 204
+
+    # Add and delete schedule
+    sched_res = auth_client.post(
+        f"/api/v1/rooms/{room_id}/schedules/",
+        json={"day_of_week": "Wednesday", "start_time": "10:00", "end_time": "13:00"},
+    )
+    assert sched_res.status_code == 201
+    sched_id = sched_res.json()["id"]
+
+    del_sched = auth_client.delete(f"/api/v1/rooms/{room_id}/schedules/{sched_id}")
+    assert del_sched.status_code == 204
+
+    # Delete zone
+    del_room = auth_client.delete(f"/api/v1/rooms/{room_id}/")
+    assert del_room.status_code == 204
+    rooms = auth_client.get("/api/v1/rooms/").json()
+    assert all(r["id"] != room_id for r in rooms)

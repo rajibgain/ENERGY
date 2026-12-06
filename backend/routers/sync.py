@@ -187,6 +187,34 @@ def move_room_to_site(
     return crud.get_room(db, room.id, context.organization.id)
 
 
+@router.patch("/rooms/{room_id}/", response_model=schemas.Room)
+def update_room(
+    room_id: int,
+    changes: schemas.RoomUpdate,
+    context: AuthContext = Depends(require_roles("owner", "admin", "manager")),
+    db: Session = Depends(get_db),
+):
+    room = crud.get_room(db, room_id=room_id, organization_id=context.organization.id)
+    if not room:
+        raise HTTPException(status_code=404, detail="Facility zone not found.")
+    try:
+        return crud.update_room(db=db, room=room, updates=changes, organization_id=context.organization.id)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+
+
+@router.delete("/rooms/{room_id}/", status_code=204)
+def delete_room(
+    room_id: int,
+    context: AuthContext = Depends(require_roles("owner", "admin", "manager")),
+    db: Session = Depends(get_db),
+):
+    room = crud.get_room(db, room_id=room_id, organization_id=context.organization.id)
+    if not room:
+        raise HTTPException(status_code=404, detail="Facility zone not found.")
+    crud.delete_room(db=db, room=room)
+
+
 @router.post("/rooms/{room_id}/appliances/", response_model=schemas.Appliance, status_code=201)
 def create_appliance_for_room(
     room_id: int,
@@ -200,6 +228,20 @@ def create_appliance_for_room(
     return crud.create_appliance(db=db, appliance=appliance, room_id=room_id)
 
 
+@router.delete("/rooms/{room_id}/appliances/{appliance_id}", status_code=204)
+def delete_appliance_from_room(
+    room_id: int,
+    appliance_id: int,
+    context: AuthContext = Depends(require_roles("owner", "admin", "manager")),
+    db: Session = Depends(get_db),
+):
+    room = crud.get_room(db, room_id=room_id, organization_id=context.organization.id)
+    if not room:
+        raise HTTPException(status_code=404, detail="Facility zone not found.")
+    if not crud.delete_appliance(db=db, appliance_id=appliance_id, room_id=room_id):
+        raise HTTPException(status_code=404, detail="Equipment item not found in this zone.")
+
+
 @router.post("/rooms/{room_id}/schedules/", response_model=schemas.Schedule, status_code=201)
 def create_schedule_for_room(
     room_id: int,
@@ -211,6 +253,20 @@ def create_schedule_for_room(
     if not room:
         raise HTTPException(status_code=404, detail="Facility zone not found.")
     return crud.create_schedule(db=db, schedule=schedule, room_id=room_id)
+
+
+@router.delete("/rooms/{room_id}/schedules/{schedule_id}", status_code=204)
+def delete_schedule_from_room(
+    room_id: int,
+    schedule_id: int,
+    context: AuthContext = Depends(require_roles("owner", "admin", "manager")),
+    db: Session = Depends(get_db),
+):
+    room = crud.get_room(db, room_id=room_id, organization_id=context.organization.id)
+    if not room:
+        raise HTTPException(status_code=404, detail="Facility zone not found.")
+    if not crud.delete_schedule(db=db, schedule_id=schedule_id, room_id=room_id):
+        raise HTTPException(status_code=404, detail="Schedule entry not found in this zone.")
 
 
 @router.get("/appliance-templates/", response_model=List[schemas.ApplianceTemplateView])

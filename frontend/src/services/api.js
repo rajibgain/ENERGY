@@ -51,6 +51,12 @@ export const fetchCampusDashboard = async (organization = {}) => (await API.get(
 } })).data;
 export const fetchRooms = async () => (await API.get('/rooms/')).data;
 export const createRoom = async (payload) => (await API.post('/rooms/', payload)).data;
+export const updateRoom = async (roomId, payload) => (await API.patch(`/rooms/${roomId}/`, payload)).data;
+export const deleteRoom = async (roomId) => API.delete(`/rooms/${roomId}/`);
+export const addAppliance = async (roomId, payload) => (await API.post(`/rooms/${roomId}/appliances/`, payload)).data;
+export const deleteAppliance = async (roomId, applianceId) => API.delete(`/rooms/${roomId}/appliances/${applianceId}`);
+export const addSchedule = async (roomId, payload) => (await API.post(`/rooms/${roomId}/schedules/`, payload)).data;
+export const deleteSchedule = async (roomId, scheduleId) => API.delete(`/rooms/${roomId}/schedules/${scheduleId}`);
 export const fetchSites = async () => (await API.get('/sites/')).data;
 export const createSite = async (payload) => (await API.post('/sites/', payload)).data;
 export const updateSite = async (id, payload) => (await API.patch(`/sites/${id}/`, payload)).data;

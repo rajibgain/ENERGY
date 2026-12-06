@@ -1,73 +1,97 @@
-import { useEffect, useState } from 'react';
-import { ShieldCheck, Award, AlertTriangle, ExternalLink, BookOpen, Check } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { BookOpen } from 'lucide-react';
 import { fetchZoneBenchmark } from '../services/api';
+import { roomEstimate } from '../utils/energyModel';
 
 const ECBC_PRESETS = [
-  { id: 'office', label: 'Commercial Office (ECBC 2017 Compliant — 140 kWh/m²/yr · Statutory)', type: 'statutory_code' },
-  { id: 'office_plus', label: 'Commercial Office (ECBC+ 35% Savings — 115 kWh/m²/yr · Statutory)', type: 'statutory_code' },
-  { id: 'office_super', label: 'Commercial Office (Super ECBC 50% Savings — 90 kWh/m²/yr · Statutory)', type: 'statutory_code' },
-  { id: 'hospital', label: 'Healthcare / Hospital Facility (BEE Star Rating — 200 kWh/m²/yr · Statutory)', type: 'statutory_code' },
-  { id: 'hotel', label: 'Hospitality / Hotel Facility (BEE Star Rating — 300 kWh/m²/yr · Statutory)', type: 'statutory_code' },
-  { id: 'retail', label: 'Shopping Mall / Retail Center (BEE Star Rating — 180 kWh/m²/yr · Statutory)', type: 'statutory_code' },
-  { id: 'education', label: 'Educational Institution Campus (BEE Audit — 100 kWh/m²/yr · Indicative)', type: 'indicative_space' },
-  { id: 'classroom', label: 'Academic Classroom / Lecture Hall (BEE Audit — 95 kWh/m²/yr · Indicative)', type: 'indicative_space' },
-  { id: 'lab', label: 'Science / Computer Lab (BEE High-Density — 160 kWh/m²/yr · Indicative)', type: 'indicative_space' },
-  { id: 'it_datacenter', label: 'IT Server Room / Datacenter (BEE Data Guidelines — 400 kWh/m²/yr · Indicative)', type: 'indicative_space' },
-  { id: 'warehouse', label: 'Warehouse / Storage Facility (BEE Unconditioned — 50 kWh/m²/yr · Indicative)', type: 'indicative_space' },
+  { id: 'office', label: 'Commercial Office (ECBC 2017 Compliant — 140 kWh/m²/yr · Statutory)', type: 'statutory_code', epi: 140 },
+  { id: 'office_plus', label: 'Commercial Office (ECBC+ 35% Savings — 115 kWh/m²/yr · Statutory)', type: 'statutory_code', epi: 115 },
+  { id: 'office_super', label: 'Commercial Office (Super ECBC 50% Savings — 90 kWh/m²/yr · Statutory)', type: 'statutory_code', epi: 90 },
+  { id: 'hospital', label: 'Healthcare / Hospital Facility (BEE Star Rating — 200 kWh/m²/yr · Statutory)', type: 'statutory_code', epi: 200 },
+  { id: 'hotel', label: 'Hospitality / Hotel Facility (BEE Star Rating — 300 kWh/m²/yr · Statutory)', type: 'statutory_code', epi: 300 },
+  { id: 'retail', label: 'Shopping Mall / Retail Center (BEE Star Rating — 180 kWh/m²/yr · Statutory)', type: 'statutory_code', epi: 180 },
+  { id: 'education', label: 'Educational Institution Campus (BEE Audit — 100 kWh/m²/yr · Indicative)', type: 'indicative_space', epi: 100 },
+  { id: 'classroom', label: 'Academic Classroom / Lecture Hall (BEE Audit — 95 kWh/m²/yr · Indicative)', type: 'indicative_space', epi: 95 },
+  { id: 'lab', label: 'Science / Computer Lab (BEE High-Density — 160 kWh/m²/yr · Indicative)', type: 'indicative_space', epi: 160 },
+  { id: 'it_datacenter', label: 'IT Server Room / Datacenter (BEE Data Guidelines — 400 kWh/m²/yr · Indicative)', type: 'indicative_space', epi: 400 },
+  { id: 'warehouse', label: 'Warehouse / Storage Facility (BEE Unconditioned — 50 kWh/m²/yr · Indicative)', type: 'indicative_space', epi: 50 },
+  { id: 'general', label: 'General / Mixed-Use Common Space (BEE Baseline — 120 kWh/m²/yr · Indicative)', type: 'indicative_space', epi: 120 },
 ];
 
-export default function ZoneBenchmarkingModal({ room, onClose, isDemo }) {
-  const [area, setArea] = useState(room?.area_sqm || 50);
-  const [zoneType, setZoneType] = useState(room?.zone_type || 'office');
+export default function ZoneBenchmarkingModal({ room, organization, onClose, isDemo }) {
+  const initialArea = room?.area_sqm || 50;
+  const initialType = ECBC_PRESETS.some((p) => p.id === room?.zone_type) ? room.zone_type : (room?.zone_type === 'laboratory' ? 'lab' : 'office');
+  const [area, setArea] = useState(initialArea);
+  const [zoneType, setZoneType] = useState(initialType);
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
 
-  const loadBenchmark = async (currentArea, currentType) => {
+  const buildDemoBenchmark = useCallback((targetRoom, currentArea, currentType) => {
+    const estimate = roomEstimate(
+      targetRoom,
+      organization?.tariffRate ?? 8,
+      organization?.carbonFactor ?? 0.82,
+      organization?.operatingHours ?? 8,
+    );
+    const annualModeled = Math.round(estimate.modeledEnergyKwh * 365 * 100) / 100;
+    const effArea = Number(currentArea) > 0 ? Number(currentArea) : 50;
+    const epi = Math.round((annualModeled / effArea) * 100) / 100;
+    const benchPreset = ECBC_PRESETS.find((p) => p.id === currentType) || ECBC_PRESETS[0];
+    const benchEpi = benchPreset.epi;
+    const diff = Math.round(((epi - benchEpi) / benchEpi) * 1000) / 10;
+    return {
+      room_id: targetRoom.id,
+      room_name: targetRoom.name,
+      zone_type: currentType,
+      area_sqm: effArea,
+      annual_modeled_kwh: annualModeled,
+      epi_kwh_sqm_year: epi,
+      benchmark_epi: benchEpi,
+      benchmark_label: benchPreset.label,
+      benchmark_type: benchPreset.type,
+      climate_zone: 'Composite / Warm-Humid Standard (Daytime)',
+      rating: diff < -10 ? 'efficient' : diff <= 15 ? 'standard' : 'inefficient',
+      percentage_difference: diff,
+      source_citation: benchPreset.type === 'statutory_code'
+        ? 'Energy Conservation Building Code (ECBC 2017) Section 3 / Appendix E, Bureau of Energy Efficiency (BEE), Ministry of Power, Govt of India'
+        : 'BEE Energy Audit Guidelines & ECO-III Space Benchmark Reference (Indicative operational space-type benchmark; not a statutory whole-building mandate)',
+      benchmark_year: 2017,
+    };
+  }, [organization]);
+
+  const loadBenchmark = useCallback(async (currentArea, currentType) => {
+    if (!room) return;
     setLoading(true);
     setError('');
     try {
       if (isDemo) {
-        // Deterministic client calculation for demo mode
-        const annualModeled = 14.5 * 365; // sample annual kWh
-        const epi = Math.round((annualModeled / (currentArea || 50)) * 10) / 10;
-        const benchPreset = ECBC_PRESETS.find((p) => p.id === currentType) || ECBC_PRESETS[0];
-        const benchEpi = currentType === 'education' ? 100 : currentType === 'lab' ? 160 : currentType === 'classroom' ? 95 : 140;
-        const diff = Math.round(((epi - benchEpi) / benchEpi) * 1000) / 10;
-        setData({
-          room_id: room.id,
-          room_name: room.name,
-          zone_type: currentType,
-          area_sqm: currentArea,
-          annual_modeled_kwh: annualModeled,
-          epi_kwh_sqm_year: epi,
-          benchmark_epi: benchEpi,
-          benchmark_label: benchPreset.label,
-          benchmark_type: benchPreset.type,
-          climate_zone: 'Composite / Warm-Humid Standard (Daytime)',
-          rating: diff < -10 ? 'efficient' : diff <= 15 ? 'standard' : 'inefficient',
-          percentage_difference: diff,
-          source_citation: benchPreset.type === 'statutory_code'
-            ? 'Energy Conservation Building Code (ECBC 2017) Section 3 / Appendix E, Bureau of Energy Efficiency (BEE), Ministry of Power, Govt of India'
-            : 'BEE Energy Audit Guidelines & ECO-III Space Benchmark Reference (Indicative operational space-type benchmark; not a statutory whole-building mandate)',
-          benchmark_year: 2017,
-        });
+        setData(buildDemoBenchmark(room, currentArea, currentType));
       } else {
         const res = await fetchZoneBenchmark(room.id, currentArea, currentType);
         setData(res);
       }
-    } catch (err) {
+    } catch {
       setError('Could not retrieve benchmark analysis.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [room, isDemo, buildDemoBenchmark]);
 
   useEffect(() => {
-    if (room) {
-      loadBenchmark(area, zoneType);
+    if (!room) return;
+    let cancelled = false;
+    if (isDemo) {
+      Promise.resolve().then(() => {
+        if (!cancelled) setData(buildDemoBenchmark(room, initialArea, initialType));
+      });
+    } else {
+      fetchZoneBenchmark(room.id, initialArea, initialType)
+        .then((res) => { if (!cancelled) setData(res); })
+        .catch(() => { if (!cancelled) setError('Could not retrieve benchmark analysis.'); });
     }
-  }, [room]);
+    return () => { cancelled = true; };
+  }, [room, isDemo, initialArea, initialType, buildDemoBenchmark]);
 
   const handleApply = (e) => {
     e.preventDefault();

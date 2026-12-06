@@ -392,6 +392,8 @@ def get_room_benchmark(
 
     # Determine zone benchmark category
     z_type = (zone_type or room.zone_type or "general").strip().lower()
+    if z_type == "laboratory":
+        z_type = "lab"
     benchmark_info = ECBC_BENCHMARKS.get(z_type)
     if not benchmark_info:
         # Fallback to org-level category mapping or general

@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import {
-  ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Legend, CartesianGrid, ReferenceLine
+  ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Legend, CartesianGrid
 } from 'recharts';
-import { Activity, UploadCloud, TrendingUp, AlertCircle, CheckCircle2, FileText, ArrowRight } from 'lucide-react';
+import { Activity, UploadCloud, FileText } from 'lucide-react';
 import { uploadMeterCSV } from '../services/api';
 
 export default function ModeledVsMeasuredChart({ summary, onRefresh, isDemo, canManage }) {

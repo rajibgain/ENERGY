@@ -1,13 +1,10 @@
-import { useState, useMemo } from 'react';
+import { useMemo } from 'react';
 import {
-  ResponsiveContainer, BarChart, Bar, LineChart, Line, XAxis, YAxis, Tooltip, Legend, CartesianGrid, Cell
+  ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Legend, CartesianGrid, Cell
 } from 'recharts';
-import { AlertTriangle, TrendingUp, TrendingDown, Minus, Sparkles, HelpCircle } from 'lucide-react';
+import { TrendingUp, TrendingDown, Minus, Sparkles } from 'lucide-react';
 
-export default function BillAnalyticsView({ billTrends, forecast, organization }) {
-  const [activeTab, setActiveTab] = useState('chart');
-
-  const tariff = organization?.tariffRate || 8.0;
+export default function BillAnalyticsView({ billTrends, forecast }) {
 
   const anomaliesCount = useMemo(() => {
     return (billTrends || []).filter((b) => b.is_anomaly).length;

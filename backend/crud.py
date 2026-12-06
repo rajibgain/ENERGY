@@ -81,6 +81,28 @@ def create_room(db: Session, room: schemas.RoomCreate, organization_id: int):
     return get_room(db, db_room.id, organization_id)
 
 
+def update_room(db: Session, room: models.Room, updates: schemas.RoomUpdate, organization_id: int):
+    data = updates.model_dump(exclude_unset=True)
+    if "site_id" in data and data["site_id"] is not None:
+        if not get_site(db, data["site_id"], organization_id):
+            raise ValueError("Choose a location in this organization.")
+    for key, value in data.items():
+        if key == "zone_type" and isinstance(value, str):
+            value = value.strip().lower()
+        elif isinstance(value, str):
+            value = value.strip()
+        setattr(room, key, value)
+    db.commit()
+    return get_room(db, room.id, organization_id)
+
+
+def delete_room(db: Session, room: models.Room):
+    db.query(models.MeterReading).filter(models.MeterReading.room_id == room.id).update({"room_id": None})
+    db.query(models.AuditTask).filter(models.AuditTask.room_id == room.id).update({"room_id": None})
+    db.delete(room)
+    db.commit()
+
+
 def create_appliance(db: Session, appliance: schemas.ApplianceCreate, room_id: int):
     db_appliance = models.Appliance(
         name=appliance.name.strip(),
@@ -93,6 +115,30 @@ def create_appliance(db: Session, appliance: schemas.ApplianceCreate, room_id: i
     db.commit()
     db.refresh(db_appliance)
     return db_appliance
+
+
+def delete_appliance(db: Session, appliance_id: int, room_id: int) -> bool:
+    appliance = db.query(models.Appliance).filter(
+        models.Appliance.id == appliance_id,
+        models.Appliance.room_id == room_id,
+    ).first()
+    if not appliance:
+        return False
+    db.delete(appliance)
+    db.commit()
+    return True
+
+
+def delete_schedule(db: Session, schedule_id: int, room_id: int) -> bool:
+    schedule = db.query(models.Schedule).filter(
+        models.Schedule.id == schedule_id,
+        models.Schedule.room_id == room_id,
+    ).first()
+    if not schedule:
+        return False
+    db.delete(schedule)
+    db.commit()
+    return True
 
 
 def create_schedule(db: Session, schedule: schemas.ScheduleCreate, room_id: int):

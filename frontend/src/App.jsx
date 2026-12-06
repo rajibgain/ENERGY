@@ -2,10 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import EnergyWorkspace from './components/EnergyWorkspace';
 import AuthScreen from './components/AuthScreen';
 import {
+  addAppliance as addApplianceRequest, addSchedule as addScheduleRequest,
   checkBackendHealth, clearSiteSchematic as clearSiteSchematicRequest,
   createRoom as createRoomRequest, createSite as createSiteRequest,
-  fetchBillRecords, fetchCampusDashboard, fetchRooms, fetchSession, fetchSites,
-  moveRoomToSite as moveRoomToSiteRequest, signOut, updateOrganization as saveOrganization,
+  deleteAppliance as deleteApplianceRequest, deleteRoom as deleteRoomRequest,
+  deleteSchedule as deleteScheduleRequest, fetchBillRecords, fetchCampusDashboard,
+  fetchRooms, fetchSession, fetchSites, moveRoomToSite as moveRoomToSiteRequest,
+  signOut, updateOrganization as saveOrganization, updateRoom as updateRoomRequest,
   updateSite as updateSiteRequest, uploadSiteSchematic as uploadSiteSchematicRequest,
   fetchApplianceTemplates, fetchMeterSummary, fetchTasks, fetchBillTrends, fetchBillForecast,
 } from './services/api';
@@ -205,6 +208,61 @@ export default function App() {
     return room;
   };
 
+  const handleUpdateRoom = async (roomId, payload) => {
+    const updated = isDemo
+      ? { ...rooms.find((room) => room.id === roomId), ...payload }
+      : await updateRoomRequest(roomId, payload);
+    const nextRooms = rooms.map((room) => room.id === roomId ? updated : room);
+    setRooms(nextRooms);
+    if (isDemo) setDashboard(calculateDemoDashboard(nextRooms, session.organization));
+    return updated;
+  };
+
+  const handleDeleteRoom = async (roomId) => {
+    if (!isDemo) await deleteRoomRequest(roomId);
+    const nextRooms = rooms.filter((room) => room.id !== roomId);
+    setRooms(nextRooms);
+    if (isDemo) setDashboard(calculateDemoDashboard(nextRooms, session.organization));
+  };
+
+  const handleAddAppliance = async (roomId, payload) => {
+    const created = isDemo
+      ? { ...payload, id: `demo-app-${Date.now()}`, room_id: roomId }
+      : await addApplianceRequest(roomId, payload);
+    const nextRooms = rooms.map((room) => room.id === roomId ? { ...room, appliances: [...(room.appliances || []), created] } : room);
+    setRooms(nextRooms);
+    if (isDemo) setDashboard(calculateDemoDashboard(nextRooms, session.organization));
+    return created;
+  };
+
+  const handleDeleteAppliance = async (roomId, applianceId) => {
+    if (!isDemo) await deleteApplianceRequest(roomId, applianceId);
+    const nextRooms = rooms.map((room) => room.id === roomId ? { ...room, appliances: (room.appliances || []).filter((item) => item.id !== applianceId) } : room);
+    setRooms(nextRooms);
+    if (isDemo) setDashboard(calculateDemoDashboard(nextRooms, session.organization));
+  };
+
+  const handleAddSchedule = async (roomId, payload) => {
+    const created = isDemo
+      ? { ...payload, id: `demo-sch-${Date.now()}`, room_id: roomId }
+      : await addScheduleRequest(roomId, payload);
+    const nextRooms = rooms.map((room) => {
+      if (room.id !== roomId) return room;
+      const exists = (room.schedules || []).some((s) => s.id === created.id);
+      return exists ? room : { ...room, schedules: [...(room.schedules || []), created] };
+    });
+    setRooms(nextRooms);
+    if (isDemo) setDashboard(calculateDemoDashboard(nextRooms, session.organization));
+    return created;
+  };
+
+  const handleDeleteSchedule = async (roomId, scheduleId) => {
+    if (!isDemo) await deleteScheduleRequest(roomId, scheduleId);
+    const nextRooms = rooms.map((room) => room.id === roomId ? { ...room, schedules: (room.schedules || []).filter((item) => item.id !== scheduleId) } : room);
+    setRooms(nextRooms);
+    if (isDemo) setDashboard(calculateDemoDashboard(nextRooms, session.organization));
+  };
+
   const handleUpdateSite = async (siteId, payload) => {
     const updated = isDemo
       ? { ...sites.find((site) => site.id === siteId), ...payload }
@@ -286,6 +344,12 @@ export default function App() {
       onOrganizationChange={handleOrganizationChange}
       sites={sites}
       onCreateRoom={handleCreateRoom}
+      onUpdateRoom={handleUpdateRoom}
+      onDeleteRoom={handleDeleteRoom}
+      onAddAppliance={handleAddAppliance}
+      onDeleteAppliance={handleDeleteAppliance}
+      onAddSchedule={handleAddSchedule}
+      onDeleteSchedule={handleDeleteSchedule}
       onCreateSite={handleCreateSite}
       onUpdateSite={handleUpdateSite}
       onUploadSchematic={handleUploadSchematic}
