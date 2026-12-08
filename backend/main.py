@@ -11,7 +11,7 @@ APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
 if APP_ENV not in {"development", "testing", "production"}:
     raise RuntimeError("APP_ENV must be development, testing, or production.")
 
-from routers import advisor, analytics, auth, sync
+from routers import advisor, analytics, auth, smart_grid, sync
 
 docs_enabled = APP_ENV != "production"
 app = FastAPI(
@@ -34,7 +34,7 @@ class RequestBodyLimitMiddleware:
             return
 
         path = scope.get("path", "")
-        is_upload = any(marker in path for marker in ("/schematic/", "/schedules/upload/", "/meter-data/upload/"))
+        is_upload = any(marker in path for marker in ("/schematic/", "/schedules/upload/", "/meter-data/upload/", "/telemetry/upload-csv"))
         limit = 10 * 1024 * 1024 + 64 * 1024 if is_upload else 1024 * 1024
         headers = {key.lower(): value for key, value in scope.get("headers", [])}
         content_length = headers.get(b"content-length")
@@ -188,6 +188,7 @@ app.include_router(auth.router)
 app.include_router(sync.router)
 app.include_router(analytics.router)
 app.include_router(advisor.router)
+app.include_router(smart_grid.router)
 
 @app.get("/")
 def read_root():

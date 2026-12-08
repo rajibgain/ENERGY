@@ -128,4 +128,48 @@ export const requestPasswordReset = async (email) => (await API.post('/auth/forg
 export const resetPassword = async (token, newPassword) => (await API.post('/auth/reset-password', { token, new_password: newPassword })).data;
 export const dispatchAlerts = async () => (await API.post('/analytics/alerts/dispatch/')).data;
 
+// ── Smart Grid Telemetry, STLF Forecasting, Hybrid Anomalies & ToU Slabs ──
+
+export const fetchSmartMeters = async () => (await API.get('/meters/')).data;
+export const createSmartMeter = async (payload) => (await API.post('/meters/', payload)).data;
+export const updateSmartMeter = async (meterId, payload) => (await API.patch(`/meters/${meterId}`, payload)).data;
+export const deleteSmartMeter = async (meterId) => API.delete(`/meters/${meterId}`);
+
+export const ingestTelemetry = async (payload) => (await API.post('/telemetry/ingest', payload)).data;
+export const simulateMeterTelemetry = async (meterId, payload = { days: 14, inject_anomalies: true, anomaly_profile: 'mixed' }) =>
+  (await API.post(`/telemetry/simulate/${meterId}`, payload, { timeout: 30000 })).data;
+export const uploadTelemetryCSV = async (meterId, file) => {
+  const formData = new FormData();
+  formData.append('file', file);
+  return (await API.post(`/telemetry/upload-csv`, formData, { params: { meter_id: meterId }, timeout: 30000 })).data;
+};
+export const fetchTelemetryReadings = async (meterId, limit = 168) =>
+  (await API.get(`/telemetry/readings/${meterId}`, { params: { limit } })).data;
+export const fetchFeatureMatrix = async (meterId, sampleSize = 12) =>
+  (await API.get(`/ml/features/${meterId}`, { params: { sample_size: sampleSize } })).data;
+
+export const trainStlfModels = async (meterId, horizonHours = 24) =>
+  (await API.post(`/forecasts/train/${meterId}`, null, { params: { horizon_hours: horizonHours }, timeout: 60000 })).data;
+export const generateMeterForecast = async (meterId, horizonHours = 24) =>
+  (await API.post(`/forecasts/generate/${meterId}`, null, { params: { horizon_hours: horizonHours }, timeout: 30000 })).data;
+export const fetchMeterForecasts = async (meterId, horizonHours = 168) =>
+  (await API.get(`/forecasts/${meterId}`, { params: { horizon_hours: horizonHours } })).data;
+export const promoteMlModel = async (modelId) => (await API.post(`/ml/models/${modelId}/promote`)).data;
+
+export const fetchAnomalies = async (meterId = null, status = 'all') =>
+  (await API.get('/anomalies/', { params: { ...(meterId ? { meter_id: meterId } : {}), status } })).data;
+export const scanMeterAnomalies = async (meterId) => (await API.post(`/anomalies/scan/${meterId}`)).data;
+export const resolveAnomaly = async (alertId, payload) => (await API.patch(`/anomalies/${alertId}`, payload)).data;
+export const runAnomalyBenchmark = async (meterId) => (await API.post(`/anomalies/benchmark/${meterId}`)).data;
+
+export const fetchTariffSlabs = async () => (await API.get('/tariffs/slabs/')).data;
+export const createTariffSlab = async (payload) => (await API.post('/tariffs/slabs/', payload)).data;
+export const deleteTariffSlab = async (slabId) => API.delete(`/tariffs/slabs/${slabId}`);
+export const fetchTariffProjection = async (meterId) => (await API.get(`/tariffs/projection/${meterId}`)).data;
+
+export const downloadAuditPdfReport = async (meterId = null) =>
+  (await API.get('/reports/audit.pdf', { params: meterId ? { meter_id: meterId } : {}, responseType: 'blob', timeout: 30000 })).data;
+export const downloadAuditCsvReport = async (meterId = null) =>
+  (await API.get('/reports/audit.csv', { params: meterId ? { meter_id: meterId } : {}, responseType: 'blob', timeout: 30000 })).data;
+
 export default API;

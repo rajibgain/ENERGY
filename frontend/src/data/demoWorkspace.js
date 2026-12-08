@@ -256,3 +256,287 @@ export function calculateDemoDashboard(rooms, organization) {
   return calculateWorkspaceDashboard(rooms, organization);
 }
 
+export const DEMO_SMART_METERS = [
+  {
+    id: 7001,
+    organization_id: 9001,
+    room_id: 901,
+    meter_code: 'MTR-ENG-01',
+    zone_name: 'Engineering Labs',
+    meter_type: 'lab_equipment',
+    rated_capacity_kw: 60.0,
+    location_tag: 'Innovation Block · Feeder A',
+    is_active: true,
+    created_at: new Date().toISOString(),
+  },
+  {
+    id: 7002,
+    organization_id: 9001,
+    room_id: 903,
+    meter_code: 'MTR-HVAC-01',
+    zone_name: 'Central HVAC Plant',
+    meter_type: 'hvac',
+    rated_capacity_kw: 90.0,
+    location_tag: 'Utilities Yard · Chiller Bus',
+    is_active: true,
+    created_at: new Date().toISOString(),
+  },
+  {
+    id: 7003,
+    organization_id: 9001,
+    room_id: 902,
+    meter_code: 'MTR-MAIN-01',
+    zone_name: 'Library & Learning Commons',
+    meter_type: 'main_incomer',
+    rated_capacity_kw: 45.0,
+    location_tag: 'Knowledge Block · Main Incomer',
+    is_active: true,
+    created_at: new Date().toISOString(),
+  },
+];
+
+export const DEMO_TARIFF_SLABS = [
+  { id: 1, organization_id: 9001, slab_name: 'Off-Peak Night', start_hour: 0, end_hour: 5, rate_per_kwh: 6.4, is_peak: false },
+  { id: 2, organization_id: 9001, slab_name: 'Standard Day', start_hour: 6, end_hour: 16, rate_per_kwh: 8.5, is_peak: false },
+  { id: 3, organization_id: 9001, slab_name: 'Peak Evening Surge', start_hour: 17, end_hour: 21, rate_per_kwh: 11.8, is_peak: true },
+  { id: 4, organization_id: 9001, slab_name: 'Late Night Shoulder', start_hour: 22, end_hour: 23, rate_per_kwh: 6.8, is_peak: false },
+];
+
+export function buildDemoSmartGridState(meter = DEMO_SMART_METERS[0], horizonHours = 24) {
+  const now = new Date();
+  now.setMinutes(0, 0, 0);
+  const cap = Number(meter?.rated_capacity_kw || 60);
+  const actualSeries = [];
+  for (let i = 47; i >= 0; i--) {
+    const ts = new Date(now.getTime() - i * 3600000);
+    const h = ts.getHours();
+    const occ = h >= 8 && h <= 19 ? 0.35 + 0.45 * Math.sin(((h - 8) / 11) * Math.PI) : 0.18;
+    const temp = 27 + 5 * Math.sin(((h - 9) / 24) * 2 * Math.PI);
+    let kw = cap * occ * (1 + Math.max(0, temp - 25) * 0.02);
+    let voltage = 230.4;
+    let pf = 0.95;
+    if (i === 18) kw *= 1.72; // peak spike
+    if (i === 11 && (h <= 5 || h >= 23)) kw += cap * 0.35; // phantom load
+    if (i === 11 && !(h <= 5 || h >= 23)) kw += cap * 0.38;
+    if (i === 6) { voltage = 194.2; pf = 0.74; } // voltage sag
+    actualSeries.push({
+      id: 80000 + i,
+      meter_id: meter.id,
+      recorded_at: ts.toISOString(),
+      active_power_kw: Number(kw.toFixed(2)),
+      voltage_v: Number(voltage.toFixed(1)),
+      current_a: Number(((kw * 1000) / (voltage * pf)).toFixed(1)),
+      power_factor: Number(pf.toFixed(3)),
+      ambient_temp_c: Number(temp.toFixed(1)),
+      kwh_energy: Number(kw.toFixed(2)),
+      is_interpolated: false,
+      source: 'demo_stream',
+    });
+  }
+
+  const forecastSeries = [];
+  let totalKwh = 0;
+  let totalCost = 0;
+  for (let step = 1; step <= horizonHours; step++) {
+    const ts = new Date(now.getTime() + step * 3600000);
+    const h = ts.getHours();
+    const occ = h >= 8 && h <= 19 ? 0.36 + 0.44 * Math.sin(((h - 8) / 11) * Math.PI) : 0.19;
+    const temp = 27 + 5 * Math.sin(((h - 9) / 24) * 2 * Math.PI);
+    const pred = Number((cap * occ * (1 + Math.max(0, temp - 25) * 0.02)).toFixed(2));
+    const band = Number((2.8 * (1 + 0.12 * Math.min(step, 72) / 24)).toFixed(2));
+    const slab = DEMO_TARIFF_SLABS.find((s) => h >= s.start_hour && h <= s.end_hour) || DEMO_TARIFF_SLABS[1];
+    const cost = Number((pred * slab.rate_per_kwh).toFixed(2));
+    totalKwh += pred;
+    totalCost += cost;
+    forecastSeries.push({
+      target_timestamp: ts.toISOString(),
+      horizon_step: step,
+      predicted_kw: pred,
+      lower_bound_kw: Number(Math.max(0, pred - band).toFixed(2)),
+      upper_bound_kw: Number((pred + band).toFixed(2)),
+      tariff_rate: slab.rate_per_kwh,
+      projected_cost: cost,
+    });
+  }
+
+  const models = [
+    {
+      id: 1,
+      organization_id: 9001,
+      meter_id: meter.id,
+      model_name: `${meter.meter_code} · XGBoost`,
+      algorithm: 'XGBoost',
+      trained_at: now.toISOString(),
+      mape_score: 4.38,
+      rmse_score: 1.92,
+      r2_score: 0.946,
+      horizon_1h_mape: 2.85,
+      horizon_24h_mape: 4.71,
+      horizon_hours: horizonHours,
+      training_samples: 336,
+      residual_std: 1.65,
+      is_production: true,
+    },
+    {
+      id: 2,
+      organization_id: 9001,
+      meter_id: meter.id,
+      model_name: `${meter.meter_code} · MLPSequence`,
+      algorithm: 'MLPSequence',
+      trained_at: now.toISOString(),
+      mape_score: 5.94,
+      rmse_score: 2.48,
+      r2_score: 0.912,
+      horizon_1h_mape: 3.62,
+      horizon_24h_mape: 6.34,
+      horizon_hours: horizonHours,
+      training_samples: 336,
+      residual_std: 2.15,
+      is_production: false,
+    },
+    {
+      id: 3,
+      organization_id: 9001,
+      meter_id: meter.id,
+      model_name: `${meter.meter_code} · RidgeRegression`,
+      algorithm: 'RidgeRegression',
+      trained_at: now.toISOString(),
+      mape_score: 9.85,
+      rmse_score: 4.11,
+      r2_score: 0.804,
+      horizon_1h_mape: 7.4,
+      horizon_24h_mape: 10.62,
+      horizon_hours: horizonHours,
+      training_samples: 336,
+      residual_std: 3.62,
+      is_production: false,
+    },
+  ];
+
+  const anomalies = [
+    {
+      id: 601,
+      organization_id: 9001,
+      meter_id: meter.id,
+      meter_code: meter.meter_code,
+      zone_name: meter.zone_name,
+      detected_at: actualSeries[actualSeries.length - 7].recorded_at,
+      anomaly_type: 'voltage_sag',
+      severity: 'critical',
+      actual_kw: actualSeries[actualSeries.length - 7].active_power_kw,
+      expected_kw: actualSeries[actualSeries.length - 7].active_power_kw,
+      residual_kw: 0.4,
+      anomaly_score: 0.91,
+      detection_method: 'hybrid',
+      status: 'open',
+      resolution_note: null,
+    },
+    {
+      id: 602,
+      organization_id: 9001,
+      meter_id: meter.id,
+      meter_code: meter.meter_code,
+      zone_name: meter.zone_name,
+      detected_at: actualSeries[actualSeries.length - 12].recorded_at,
+      anomaly_type: 'phantom_load',
+      severity: 'high',
+      actual_kw: actualSeries[actualSeries.length - 12].active_power_kw,
+      expected_kw: Number((cap * 0.2).toFixed(2)),
+      residual_kw: Number((actualSeries[actualSeries.length - 12].active_power_kw - cap * 0.2).toFixed(2)),
+      anomaly_score: 0.84,
+      detection_method: 'residual_3sigma',
+      status: 'acknowledged',
+      resolution_note: 'Inspecting overnight HVAC damper relay.',
+    },
+    {
+      id: 603,
+      organization_id: 9001,
+      meter_id: meter.id,
+      meter_code: meter.meter_code,
+      zone_name: meter.zone_name,
+      detected_at: actualSeries[actualSeries.length - 19].recorded_at,
+      anomaly_type: 'peak_spike',
+      severity: 'high',
+      actual_kw: actualSeries[actualSeries.length - 19].active_power_kw,
+      expected_kw: Number((actualSeries[actualSeries.length - 19].active_power_kw / 1.72).toFixed(2)),
+      residual_kw: Number((actualSeries[actualSeries.length - 19].active_power_kw * 0.42).toFixed(2)),
+      anomaly_score: 0.88,
+      detection_method: 'hybrid',
+      status: 'open',
+      resolution_note: null,
+    },
+  ];
+
+  const slabBreakdown = DEMO_TARIFF_SLABS.map((s) => {
+    const fPts = forecastSeries.filter((p) => {
+      const h = new Date(p.target_timestamp).getHours();
+      return h >= s.start_hour && h <= s.end_hour;
+    }).slice(0, 24);
+    const fKwh = fPts.reduce((acc, p) => acc + p.predicted_kw, 0);
+    const fCost = fKwh * s.rate_per_kwh;
+    return {
+      slab_name: s.slab_name,
+      hours_range: `${String(s.start_hour).padStart(2, '0')}:00–${String(s.end_hour).padStart(2, '0')}:59`,
+      rate_per_kwh: s.rate_per_kwh,
+      is_peak: s.is_peak,
+      actual_kwh: Number((fKwh * 1.04).toFixed(1)),
+      actual_cost: Number((fCost * 1.04).toFixed(0)),
+      forecast_kwh: Number(fKwh.toFixed(1)),
+      forecast_cost: Number(fCost.toFixed(0)),
+    };
+  });
+
+  const dailyCost = slabBreakdown.reduce((a, b) => a + b.forecast_cost, 0);
+  const peakKwh = slabBreakdown.filter((s) => s.is_peak).reduce((a, b) => a + b.forecast_kwh, 0);
+  const allKwh = slabBreakdown.reduce((a, b) => a + b.forecast_kwh, 0) || 1;
+  const shiftKwh = Number((peakKwh * 0.25).toFixed(1));
+  const dailySavings = Number((shiftKwh * (11.8 - 6.4)).toFixed(0));
+
+  return {
+    forecastResponse: {
+      meter,
+      production_model: models[0],
+      models,
+      actual_series: actualSeries,
+      forecast_series: forecastSeries,
+      total_projected_kwh: Number(totalKwh.toFixed(1)),
+      total_projected_cost: Number(totalCost.toFixed(0)),
+    },
+    anomalies,
+    benchmark: {
+      meter_id: meter.id,
+      meter_code: meter.meter_code,
+      test_window_hours: 48,
+      injected_anomalies: 4,
+      true_positives: 4,
+      false_positives: 0,
+      false_negatives: 0,
+      precision: 1.0,
+      recall: 1.0,
+      f1_score: 1.0,
+      avg_detection_latency_minutes: 14.5,
+      injected_types: ['peak_spike (+65% surge)', 'phantom_load (off-hours)', 'sensor_drop (0 kW)', 'voltage_sag (192V)'],
+    },
+    tariffProjection: {
+      meter_id: meter.id,
+      meter_code: meter.meter_code,
+      slabs: DEMO_TARIFF_SLABS,
+      slab_breakdown: slabBreakdown,
+      projected_daily_cost_inr: Number(dailyCost.toFixed(0)),
+      projected_monthly_cost_inr: Number((dailyCost * 30).toFixed(0)),
+      peak_share_pct: Number(((peakKwh / allKwh) * 100).toFixed(1)),
+      recommendations: [
+        {
+          title: 'Shift 25% of Peak Evening Surge flexible loads',
+          from_window: '17:00–21:59',
+          to_window: '00:00–05:59',
+          shiftable_kwh_per_day: shiftKwh,
+          estimated_daily_savings_inr: dailySavings,
+          estimated_monthly_savings_inr: dailySavings * 30,
+          rationale: `Moving ${shiftKwh} kWh/day (HVAC pre-cooling, batch lab runs, or EV/battery charging) from ₹11.80/kWh peak to ₹6.40/kWh Off-Peak Night cuts demand charges by ₹${dailySavings}/day.`,
+        },
+      ],
+    },
+  };
+}
+

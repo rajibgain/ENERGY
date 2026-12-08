@@ -244,3 +244,149 @@ class AuditTask(Base):
     created_at = Column(DateTime, nullable=False, default=utc_now)
     updated_at = Column(DateTime, nullable=False, default=utc_now, onupdate=utc_now)
     completed_at = Column(DateTime, nullable=True)
+
+
+class SmartMeter(Base):
+    __tablename__ = "smart_meters"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "meter_code", name="uq_smart_meter_org_code"),
+        CheckConstraint(
+            "meter_type IN ('main_incomer', 'hvac', 'lighting', 'lab_equipment')",
+            name="ck_smart_meter_type",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    room_id = Column(Integer, ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True, index=True)
+    meter_code = Column(String(50), nullable=False, index=True)
+    zone_name = Column(String(100), nullable=False)
+    meter_type = Column(String(30), nullable=False, default="main_incomer")
+    rated_capacity_kw = Column(Float, nullable=False, default=50.0)
+    location_tag = Column(String(100), nullable=False, default="")
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, nullable=False, default=utc_now)
+
+    readings = relationship("TelemetryReading", back_populates="meter", cascade="all, delete-orphan")
+    forecasts = relationship("LoadForecast", back_populates="meter", cascade="all, delete-orphan")
+    anomalies = relationship("AnomalyAlert", back_populates="meter", cascade="all, delete-orphan")
+
+
+class TelemetryReading(Base):
+    __tablename__ = "telemetry_readings"
+    __table_args__ = (
+        UniqueConstraint("meter_id", "recorded_at", name="uq_telemetry_meter_ts"),
+        Index("ix_telemetry_org_meter_ts", "organization_id", "meter_id", "recorded_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    meter_id = Column(Integer, ForeignKey("smart_meters.id", ondelete="CASCADE"), nullable=False, index=True)
+    recorded_at = Column(DateTime, nullable=False, index=True)
+    active_power_kw = Column(Float, nullable=False)
+    voltage_v = Column(Float, nullable=True, default=230.0)
+    current_a = Column(Float, nullable=True, default=0.0)
+    power_factor = Column(Float, nullable=True, default=0.95)
+    ambient_temp_c = Column(Float, nullable=True, default=26.0)
+    kwh_energy = Column(Float, nullable=False)
+    is_interpolated = Column(Boolean, nullable=False, default=False)
+    source = Column(String(40), nullable=False, default="rest_stream")
+
+    meter = relationship("SmartMeter", back_populates="readings")
+
+
+class MLModel(Base):
+    __tablename__ = "ml_models"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    meter_id = Column(Integer, ForeignKey("smart_meters.id", ondelete="CASCADE"), nullable=True, index=True)
+    model_name = Column(String(100), nullable=False)
+    algorithm = Column(String(50), nullable=False)
+    trained_at = Column(DateTime, nullable=False, default=utc_now)
+    mape_score = Column(Float, nullable=True)
+    rmse_score = Column(Float, nullable=True)
+    r2_score = Column(Float, nullable=True)
+    horizon_1h_mape = Column(Float, nullable=True)
+    horizon_24h_mape = Column(Float, nullable=True)
+    horizon_hours = Column(Integer, nullable=False, default=24)
+    training_samples = Column(Integer, nullable=False, default=0)
+    residual_std = Column(Float, nullable=False, default=0.0)
+    artifact_path = Column(String(400), nullable=False)
+    is_production = Column(Boolean, nullable=False, default=False)
+
+
+class LoadForecast(Base):
+    __tablename__ = "load_forecasts"
+    __table_args__ = (
+        Index("ix_forecast_org_meter_target", "organization_id", "meter_id", "target_timestamp"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    meter_id = Column(Integer, ForeignKey("smart_meters.id", ondelete="CASCADE"), nullable=False, index=True)
+    model_id = Column(Integer, ForeignKey("ml_models.id", ondelete="SET NULL"), nullable=True)
+    target_timestamp = Column(DateTime, nullable=False, index=True)
+    horizon_step = Column(Integer, nullable=False, default=1)
+    predicted_kw = Column(Float, nullable=False)
+    lower_bound_kw = Column(Float, nullable=False)
+    upper_bound_kw = Column(Float, nullable=False)
+    tariff_rate = Column(Float, nullable=False, default=8.0)
+    projected_cost = Column(Float, nullable=False, default=0.0)
+    created_at = Column(DateTime, nullable=False, default=utc_now)
+
+    meter = relationship("SmartMeter", back_populates="forecasts")
+
+
+class AnomalyAlert(Base):
+    __tablename__ = "anomaly_alerts"
+    __table_args__ = (
+        CheckConstraint(
+            "anomaly_type IN ('peak_spike', 'phantom_load', 'voltage_sag', 'sensor_drop', 'power_factor_drop', 'baseline_drift')",
+            name="ck_anomaly_type",
+        ),
+        CheckConstraint(
+            "severity IN ('low', 'medium', 'high', 'critical')",
+            name="ck_anomaly_severity",
+        ),
+        CheckConstraint(
+            "status IN ('open', 'acknowledged', 'resolved')",
+            name="ck_anomaly_status",
+        ),
+        Index("ix_anomaly_org_meter_detected", "organization_id", "meter_id", "detected_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    meter_id = Column(Integer, ForeignKey("smart_meters.id", ondelete="CASCADE"), nullable=False, index=True)
+    detected_at = Column(DateTime, nullable=False, index=True)
+    anomaly_type = Column(String(40), nullable=False)
+    severity = Column(String(15), nullable=False)
+    actual_kw = Column(Float, nullable=False)
+    expected_kw = Column(Float, nullable=False)
+    residual_kw = Column(Float, nullable=False, default=0.0)
+    anomaly_score = Column(Float, nullable=False, default=0.0)
+    detection_method = Column(String(40), nullable=False, default="hybrid")
+    status = Column(String(20), nullable=False, default="open")
+    resolution_note = Column(String(1000), nullable=True)
+    resolved_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    resolved_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=utc_now)
+
+    meter = relationship("SmartMeter", back_populates="anomalies")
+
+
+class TariffSlab(Base):
+    __tablename__ = "tariff_slabs"
+    __table_args__ = (
+        CheckConstraint("start_hour >= 0 AND start_hour <= 23", name="ck_tariff_slab_start_hour"),
+        CheckConstraint("end_hour >= 0 AND end_hour <= 23", name="ck_tariff_slab_end_hour"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    slab_name = Column(String(60), nullable=False)
+    start_hour = Column(Integer, nullable=False)
+    end_hour = Column(Integer, nullable=False)
+    rate_per_kwh = Column(Float, nullable=False)
+    is_peak = Column(Boolean, nullable=False, default=False)

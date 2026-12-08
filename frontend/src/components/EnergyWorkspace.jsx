@@ -17,6 +17,7 @@ import ScenarioTools from './ScenarioTools';
 import ModeledVsMeasuredChart from './ModeledVsMeasuredChart';
 import TaskManager from './TaskManager';
 import BillAnalyticsView from './BillAnalyticsView';
+import SmartGridLab from './SmartGridLab';
 const ZoneBenchmarkingModal = lazy(() => import('./ZoneBenchmarkingModal'));
 
 const NAV = [
@@ -24,11 +25,12 @@ const NAV = [
   { id: 'locations', label: 'Locations', number: '02' },
   { id: 'performance', label: 'Energy profile', number: '03' },
   { id: 'measured-analytics', label: 'Modeled vs Measured', number: '04' },
-  { id: 'tasks', label: 'Audit tasks', number: '05' },
-  { id: 'simulator', label: 'What-if tools', number: '06' },
-  { id: 'zones', label: 'Zones & benchmark', number: '07' },
-  { id: 'imports', label: 'Schedule import', number: '08' },
-  { id: 'bills', label: 'Bill analytics', number: '09' },
+  { id: 'smart-grid', label: 'Load & Anomalies', number: '05' },
+  { id: 'tasks', label: 'Audit tasks', number: '06' },
+  { id: 'simulator', label: 'What-if tools', number: '07' },
+  { id: 'zones', label: 'Zones & benchmark', number: '08' },
+  { id: 'imports', label: 'Schedule import', number: '09' },
+  { id: 'bills', label: 'Bill analytics', number: '10' },
 ];
 const MOBILE_PRIMARY_NAV = [
   { id: 'overview', label: 'Home', icon: Zap },
@@ -980,6 +982,13 @@ export default function EnergyWorkspace({
           <ModeledVsMeasuredChart
             summary={meterSummary}
             onRefresh={onRefresh}
+            isDemo={isDemo}
+            canManage={canManageFacilities}
+          />
+
+          <SmartGridLab
+            rooms={rooms}
+            organization={organization}
             isDemo={isDemo}
             canManage={canManageFacilities}
           />

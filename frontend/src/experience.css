@@ -1247,3 +1247,92 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   .ss-advisor-root { right: 10px; bottom: 70px; }
   .ss-advisor-panel { width: calc(100vw - 20px); height: min(600px,calc(100dvh - 174px)); }
 }
+
+/* ── Smart Grid Forecasting & Anomaly Engine ── */
+.ss-smart-grid-card { padding: 24px; }
+.ss-sg-notice {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 14px; margin: 12px 0; border-radius: 8px;
+  background: #edf5e4; border: 1px solid #c6dcb2; color: #19362a; font-size: 13px;
+}
+.ss-sg-notice button { background: none; border: none; color: #19362a; cursor: pointer; display: flex; align-items: center; }
+.ss-sg-toolbar {
+  display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
+  gap: 14px; margin: 16px 0; padding: 14px 16px; border-radius: 10px;
+  background: #f5f6ef; border: 1px solid #e1e3d8;
+}
+.ss-sg-meter-select { display: flex; flex-direction: column; gap: 4px; min-width: 260px; flex: 1; }
+.ss-sg-meter-select label { font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: #566055; }
+.ss-sg-meter-select select, .ss-sg-mini-select {
+  padding: 8px 10px; border-radius: 8px; border: 1px solid #d2d7c8;
+  background: #ffffff; color: #19362a; font-size: 13px;
+}
+.ss-sg-actions-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ss-sg-segmented {
+  display: inline-flex; border: 1px solid #d2d7c8; border-radius: 8px; overflow: hidden; background: #ffffff;
+}
+.ss-sg-segmented button {
+  padding: 7px 11px; border: none; background: transparent; color: #4c574b;
+  font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.ss-sg-segmented button.is-active { background: #19362a; color: #f5f4e9; }
+.ss-sg-kpi-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 12px; margin: 14px 0 18px;
+}
+.ss-sg-chart-box {
+  background: #fbfcf7; border: 1px solid #e1e3d8; border-radius: 10px; padding: 16px;
+}
+.ss-sg-chart-head {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px;
+}
+.ss-sg-chart-head strong { display: block; font-size: 14px; color: #19362a; }
+.ss-sg-chart-head small { font-size: 12px; color: #6c7669; }
+.ss-sg-tariff-pill {
+  display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600;
+  padding: 4px 10px; border-radius: 999px; background: #e8efe0; color: #2b4a24;
+}
+.ss-sg-panel-stack { display: grid; gap: 14px; }
+.ss-sg-subcard {
+  background: #fbfcf7; border: 1px solid #e1e3d8; border-radius: 10px; padding: 16px;
+}
+.ss-sg-subhead { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px; }
+.ss-sg-subhead h3 { margin: 0; font-size: 15px; color: #19362a; }
+.ss-sg-subhead small { font-size: 12px; color: #6c7669; }
+.ss-sg-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.ss-sg-table th {
+  text-align: left; font-size: 10px; letter-spacing: 0.1em; color: #6c7669;
+  border-bottom: 1px solid #e1e3d8; padding: 8px 10px;
+}
+.ss-sg-table td { padding: 9px 10px; border-bottom: 1px solid #eef0e7; vertical-align: middle; color: #1d2b22; }
+.ss-sg-table td small { display: block; font-size: 11px; color: #6c7669; }
+.ss-sg-badge-prod {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; background: #e1f2d5; color: #234917;
+}
+.ss-sg-link-btn {
+  padding: 4px 10px; border-radius: 6px; border: 1px solid #cfd6c7;
+  background: #ffffff; color: #19362a; font-size: 11px; font-weight: 600; cursor: pointer;
+}
+.ss-sg-link-btn:hover { background: #19362a; color: #ffffff; }
+.ss-sg-muted { color: #798076; font-size: 12.5px; margin: 6px 0; }
+.ss-sg-benchmark-bar {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+  padding: 10px 14px; margin-bottom: 12px; border-radius: 8px;
+  background: #19362a; color: #f0f0e8;
+}
+.ss-sg-benchmark-bar small { font-size: 10px; letter-spacing: 0.12em; color: #accf65; font-weight: 700; }
+.ss-sg-bench-metrics { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; }
+.ss-sg-slab-chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+  background: #eef1e6; border: 1px solid #d7dccb; font-size: 11.5px; color: #19362a;
+}
+.ss-sg-slab-chip button { background: none; border: none; color: #943216; cursor: pointer; display: flex; }
+.ss-sg-rec-item {
+  display: flex; justify-content: space-between; align-items: center; gap: 16px;
+  padding: 12px 14px; border-radius: 8px; background: #f4f7ee; border: 1px solid #d5e3c6;
+}
+.ss-sg-rec-item p { margin: 4px 0 0; font-size: 12px; color: #566055; }
+.ss-sg-rec-save { text-align: right; min-width: 110px; }
+.ss-sg-rec-save strong { display: block; font-size: 16px; color: #234917; }
+.ss-sg-rec-save small { font-size: 11px; color: #6c7669; }

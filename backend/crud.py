@@ -99,6 +99,7 @@ def update_room(db: Session, room: models.Room, updates: schemas.RoomUpdate, org
 def delete_room(db: Session, room: models.Room):
     db.query(models.MeterReading).filter(models.MeterReading.room_id == room.id).update({"room_id": None})
     db.query(models.AuditTask).filter(models.AuditTask.room_id == room.id).update({"room_id": None})
+    db.query(models.SmartMeter).filter(models.SmartMeter.room_id == room.id).update({"room_id": None})
     db.delete(room)
     db.commit()
 

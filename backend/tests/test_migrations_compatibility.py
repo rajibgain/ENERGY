@@ -20,7 +20,7 @@ def test_alembic_configuration_and_head_revision():
     heads = script.get_heads()
 
     assert len(heads) == 1, "There should be exactly one active head migration revision"
-    assert heads[0] == "b9412eb49a4d"
+    assert heads[0] == "c3a9f1d2e8b4"
 
 
 def test_database_schema_and_constraints_integrity():
@@ -39,6 +39,12 @@ def test_database_schema_and_constraints_integrity():
         "bill_records",
         "meter_readings",
         "audit_tasks",
+        "smart_meters",
+        "telemetry_readings",
+        "ml_models",
+        "load_forecasts",
+        "anomaly_alerts",
+        "tariff_slabs",
     }
     assert expected_tables.issubset(set(tables.keys()))
     assert "session_version" in [column.name for column in tables["users"].columns]
@@ -87,5 +93,5 @@ def test_fresh_sqlite_database_can_upgrade_to_head():
         finally:
             migrated_db.close()
         assert "session_version" in user_columns
-        assert revision == "b9412eb49a4d"
+        assert revision == "c3a9f1d2e8b4"
 

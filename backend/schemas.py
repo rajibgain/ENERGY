@@ -448,3 +448,246 @@ class BenchmarkComparisonView(BaseModel):
     percentage_difference: float
     source_citation: str
     benchmark_year: int
+
+
+# ── Smart Grid Telemetry, STLF Forecasting, Hybrid Anomalies & ToU Slabs ──
+
+
+MeterType = Literal["main_incomer", "hvac", "lighting", "lab_equipment"]
+AnomalyType = Literal["peak_spike", "phantom_load", "voltage_sag", "sensor_drop", "power_factor_drop", "baseline_drift"]
+AnomalySeverity = Literal["low", "medium", "high", "critical"]
+AnomalyStatus = Literal["open", "acknowledged", "resolved"]
+
+
+class SmartMeterCreate(BaseModel):
+    meter_code: str = Field(min_length=2, max_length=50)
+    zone_name: str = Field(min_length=2, max_length=100)
+    meter_type: MeterType = "main_incomer"
+    rated_capacity_kw: float = Field(gt=0, le=100_000, default=50.0)
+    location_tag: str = Field(default="", max_length=100)
+    room_id: Optional[int] = Field(default=None, gt=0)
+
+
+class SmartMeterUpdate(BaseModel):
+    zone_name: Optional[str] = Field(default=None, min_length=2, max_length=100)
+    meter_type: Optional[MeterType] = None
+    rated_capacity_kw: Optional[float] = Field(default=None, gt=0, le=100_000)
+    location_tag: Optional[str] = Field(default=None, max_length=100)
+    room_id: Optional[int] = Field(default=None, gt=0)
+    is_active: Optional[bool] = None
+
+
+class SmartMeterView(BaseModel):
+    id: int
+    organization_id: int
+    room_id: Optional[int] = None
+    meter_code: str
+    zone_name: str
+    meter_type: MeterType
+    rated_capacity_kw: float
+    location_tag: str
+    is_active: bool
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class TelemetryPacketIn(BaseModel):
+    meter_id: str = Field(min_length=1, max_length=50, description="Meter code or numeric ID")
+    timestamp: Optional[datetime] = None
+    active_power_kw: float = Field(ge=0, le=1_000_000)
+    voltage_v: float = Field(default=230.0, ge=0, le=100_000)
+    current_a: Optional[float] = Field(default=None, ge=0, le=100_000)
+    power_factor: float = Field(default=0.95, ge=0.0, le=1.0)
+    ambient_temp_c: float = Field(default=26.0, ge=-40, le=80)
+    source: str = Field(default="rest_stream", max_length=40)
+
+
+class TelemetryBatchIn(BaseModel):
+    packets: list[TelemetryPacketIn] = Field(min_length=1, max_length=5000)
+
+
+class TelemetryReadingView(BaseModel):
+    id: int
+    meter_id: int
+    recorded_at: datetime
+    active_power_kw: float
+    voltage_v: Optional[float] = None
+    current_a: Optional[float] = None
+    power_factor: Optional[float] = None
+    ambient_temp_c: Optional[float] = None
+    kwh_energy: float
+    is_interpolated: bool
+    source: str
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class TelemetrySimulateRequest(BaseModel):
+    days: int = Field(default=14, ge=2, le=60)
+    inject_anomalies: bool = True
+    anomaly_profile: Literal["mixed", "hvac_surge", "phantom_load", "voltage_sag", "sensor_drop"] = "mixed"
+
+
+class TelemetryIngestResponse(BaseModel):
+    ingested_count: int
+    interpolated_count: int = 0
+    deduplicated_count: int = 0
+    anomalies_detected: int = 0
+    message: str
+
+
+class FeatureRowSample(BaseModel):
+    timestamp: str
+    active_power_kw: float
+    hour_sin: float
+    hour_cos: float
+    dow_sin: float
+    dow_cos: float
+    is_weekend: int
+    lag_1h: float
+    lag_24h: float
+    lag_168h: float
+    roll_mean_3h: float
+    roll_mean_24h: float
+    roll_std_24h: float
+    ambient_temp_c: float
+    cooling_degree_c: float
+
+
+class FeatureMatrixSummaryView(BaseModel):
+    meter_id: int
+    meter_code: str
+    total_raw_points: int
+    hourly_points: int
+    interpolated_points: int
+    feature_columns: list[str]
+    samples: list[FeatureRowSample]
+
+
+class MLModelView(BaseModel):
+    id: int
+    organization_id: int
+    meter_id: Optional[int] = None
+    model_name: str
+    algorithm: str
+    trained_at: datetime
+    mape_score: Optional[float] = None
+    rmse_score: Optional[float] = None
+    r2_score: Optional[float] = None
+    horizon_1h_mape: Optional[float] = None
+    horizon_24h_mape: Optional[float] = None
+    horizon_hours: int
+    training_samples: int
+    residual_std: float
+    is_production: bool
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class LoadForecastPointView(BaseModel):
+    target_timestamp: datetime
+    horizon_step: int
+    predicted_kw: float
+    lower_bound_kw: float
+    upper_bound_kw: float
+    tariff_rate: float
+    projected_cost: float
+
+
+class ForecastSeriesResponse(BaseModel):
+    meter: SmartMeterView
+    production_model: Optional[MLModelView] = None
+    models: list[MLModelView] = Field(default_factory=list)
+    actual_series: list[TelemetryReadingView] = Field(default_factory=list)
+    forecast_series: list[LoadForecastPointView] = Field(default_factory=list)
+    total_projected_kwh: float = 0.0
+    total_projected_cost: float = 0.0
+
+
+class AnomalyAlertView(BaseModel):
+    id: int
+    organization_id: int
+    meter_id: int
+    meter_code: Optional[str] = None
+    zone_name: Optional[str] = None
+    detected_at: datetime
+    anomaly_type: AnomalyType
+    severity: AnomalySeverity
+    actual_kw: float
+    expected_kw: float
+    residual_kw: float
+    anomaly_score: float
+    detection_method: str
+    status: AnomalyStatus
+    resolution_note: Optional[str] = None
+    resolved_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AnomalyResolveRequest(BaseModel):
+    status: Literal["acknowledged", "resolved"]
+    resolution_note: str = Field(default="", max_length=1000)
+
+
+class AnomalyBenchmarkResult(BaseModel):
+    meter_id: int
+    meter_code: str
+    test_window_hours: int
+    injected_anomalies: int
+    true_positives: int
+    false_positives: int
+    false_negatives: int
+    precision: float
+    recall: float
+    f1_score: float
+    avg_detection_latency_minutes: float
+    injected_types: list[str]
+
+
+class TariffSlabCreate(BaseModel):
+    slab_name: str = Field(min_length=2, max_length=60)
+    start_hour: int = Field(ge=0, le=23)
+    end_hour: int = Field(ge=0, le=23)
+    rate_per_kwh: float = Field(ge=0, le=1000)
+    is_peak: bool = False
+
+
+class TariffSlabView(TariffSlabCreate):
+    id: int
+    organization_id: int
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SlabBreakdownItem(BaseModel):
+    slab_name: str
+    hours_range: str
+    rate_per_kwh: float
+    is_peak: bool
+    actual_kwh: float
+    actual_cost: float
+    forecast_kwh: float
+    forecast_cost: float
+
+
+class LoadShiftRecommendation(BaseModel):
+    title: str
+    from_window: str
+    to_window: str
+    shiftable_kwh_per_day: float
+    estimated_daily_savings_inr: float
+    estimated_monthly_savings_inr: float
+    rationale: str
+
+
+class TariffProjectionResponse(BaseModel):
+    meter_id: int
+    meter_code: str
+    slabs: list[TariffSlabView]
+    slab_breakdown: list[SlabBreakdownItem]
+    projected_daily_cost_inr: float
+    projected_monthly_cost_inr: float
+    peak_share_pct: float
+    recommendations: list[LoadShiftRecommendation]

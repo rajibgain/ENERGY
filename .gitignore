@@ -11,6 +11,7 @@ venv/
 backend/*.db
 backend/*.sqlite*
 backend/backup_*.json
+backend/ml_artifacts/
 .pytest_cache/
 backend/.pytest_cache/
 
