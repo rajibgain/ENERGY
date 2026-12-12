@@ -4,18 +4,18 @@ import { fetchZoneBenchmark } from '../services/api';
 import { roomEstimate } from '../utils/energyModel';
 
 const ECBC_PRESETS = [
-  { id: 'office', label: 'Commercial Office (ECBC 2017 Compliant — 140 kWh/m²/yr · Statutory)', type: 'statutory_code', epi: 140 },
-  { id: 'office_plus', label: 'Commercial Office (ECBC+ 35% Savings — 115 kWh/m²/yr · Statutory)', type: 'statutory_code', epi: 115 },
-  { id: 'office_super', label: 'Commercial Office (Super ECBC 50% Savings — 90 kWh/m²/yr · Statutory)', type: 'statutory_code', epi: 90 },
-  { id: 'hospital', label: 'Healthcare / Hospital Facility (BEE Star Rating — 200 kWh/m²/yr · Statutory)', type: 'statutory_code', epi: 200 },
-  { id: 'hotel', label: 'Hospitality / Hotel Facility (BEE Star Rating — 300 kWh/m²/yr · Statutory)', type: 'statutory_code', epi: 300 },
-  { id: 'retail', label: 'Shopping Mall / Retail Center (BEE Star Rating — 180 kWh/m²/yr · Statutory)', type: 'statutory_code', epi: 180 },
-  { id: 'education', label: 'Educational Institution Campus (BEE Audit — 100 kWh/m²/yr · Indicative)', type: 'indicative_space', epi: 100 },
-  { id: 'classroom', label: 'Academic Classroom / Lecture Hall (BEE Audit — 95 kWh/m²/yr · Indicative)', type: 'indicative_space', epi: 95 },
-  { id: 'lab', label: 'Science / Computer Lab (BEE High-Density — 160 kWh/m²/yr · Indicative)', type: 'indicative_space', epi: 160 },
-  { id: 'it_datacenter', label: 'IT Server Room / Datacenter (BEE Data Guidelines — 400 kWh/m²/yr · Indicative)', type: 'indicative_space', epi: 400 },
-  { id: 'warehouse', label: 'Warehouse / Storage Facility (BEE Unconditioned — 50 kWh/m²/yr · Indicative)', type: 'indicative_space', epi: 50 },
-  { id: 'general', label: 'General / Mixed-Use Common Space (BEE Baseline — 120 kWh/m²/yr · Indicative)', type: 'indicative_space', epi: 120 },
+  { id: 'office', label: 'Office — Standard Target (140 units/m²/yr)', type: 'statutory_code', epi: 140 },
+  { id: 'office_plus', label: 'Office — High Efficiency (115 units/m²/yr)', type: 'statutory_code', epi: 115 },
+  { id: 'office_super', label: 'Office — Top Efficiency (90 units/m²/yr)', type: 'statutory_code', epi: 90 },
+  { id: 'hospital', label: 'Clinic / Hospital (200 units/m²/yr)', type: 'statutory_code', epi: 200 },
+  { id: 'hotel', label: 'Hotel / Guest Space (300 units/m²/yr)', type: 'statutory_code', epi: 300 },
+  { id: 'retail', label: 'Shop / Mall / Retail (180 units/m²/yr)', type: 'statutory_code', epi: 180 },
+  { id: 'education', label: 'School / College Building (100 units/m²/yr)', type: 'indicative_space', epi: 100 },
+  { id: 'classroom', label: 'Classroom / Lecture Hall (95 units/m²/yr)', type: 'indicative_space', epi: 95 },
+  { id: 'lab', label: 'Computer / Science Lab (160 units/m²/yr)', type: 'indicative_space', epi: 160 },
+  { id: 'it_datacenter', label: 'Server / IT Room (400 units/m²/yr)', type: 'indicative_space', epi: 400 },
+  { id: 'warehouse', label: 'Storage / Warehouse (50 units/m²/yr)', type: 'indicative_space', epi: 50 },
+  { id: 'general', label: 'General / Common Room (120 units/m²/yr)', type: 'indicative_space', epi: 120 },
 ];
 
 export default function ZoneBenchmarkingModal({ room, organization, onClose, isDemo }) {
@@ -106,16 +106,16 @@ export default function ZoneBenchmarkingModal({ room, organization, onClose, isD
         <div className="ss-modal-head">
           <div>
             <span style={{ fontSize: '10px', color: '#798076', letterSpacing: '0.12em', textTransform: 'uppercase' }}>
-              REGULATORY BENCHMARKING
+              ROOM EFFICIENCY CHECK
             </span>
-            <h3 style={{ margin: '2px 0 0' }}>{room.name} — ECBC &amp; BEE Compliance</h3>
+            <h3 style={{ margin: '2px 0 0' }}>{room.name} — Efficiency Score</h3>
           </div>
           <button className="ss-modal-close" onClick={onClose}>✕</button>
         </div>
 
         <form onSubmit={handleApply} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', margin: '14px 0 18px' }}>
           <label className="ss-form-label">
-            <span>Floor Area (m²)</span>
+            <span>Room Size (m² / sq. meters)</span>
             <input
               type="number"
               min="1"
@@ -125,7 +125,7 @@ export default function ZoneBenchmarkingModal({ room, organization, onClose, isD
             />
           </label>
           <label className="ss-form-label">
-            <span>ECBC Space Classification</span>
+            <span>Room Type (India Target)</span>
             <select
               value={zoneType}
               onChange={(e) => setZoneType(e.target.value)}
@@ -137,14 +137,14 @@ export default function ZoneBenchmarkingModal({ room, organization, onClose, isD
           </label>
           <div style={{ gridColumn: 'span 2', display: 'flex', justifyContent: 'flex-end' }}>
             <button type="submit" className="ss-btn-subtle" style={{ fontSize: '11px' }}>
-              Recalculate Energy Performance Index
+              Update Efficiency Score
             </button>
           </div>
         </form>
 
         {loading ? (
           <div style={{ textAlign: 'center', padding: '30px', color: '#798076' }}>
-            Comparing against official BEE / ECBC reference tables…
+            Checking against India (BEE / ECBC) efficiency targets…
           </div>
         ) : error ? (
           <div style={{ padding: '12px', background: '#fee', color: '#922', borderRadius: '6px', fontSize: '13px' }}>
@@ -163,22 +163,22 @@ export default function ZoneBenchmarkingModal({ room, organization, onClose, isD
             }}>
               <div>
                 <small style={{ color: '#566055', textTransform: 'uppercase', fontSize: '10px', letterSpacing: '0.08em' }}>
-                  Zone EPI (Energy Performance Index)
+                  Your Room’s Yearly Use per m²
                 </small>
                 <div style={{ fontSize: '24px', fontWeight: 700, color: '#19362a', marginTop: '2px' }}>
-                  {data.epi_kwh_sqm_year} <span style={{ fontSize: '12px', fontWeight: 400 }}>kWh/m²/yr</span>
+                  {data.epi_kwh_sqm_year} <span style={{ fontSize: '12px', fontWeight: 400 }}>units/m²/yr</span>
                 </div>
                 <span style={{ fontSize: '11px', color: '#566055' }}>
-                  {data.percentage_difference > 0 ? `+${data.percentage_difference}%` : `${data.percentage_difference}%`} vs reference
+                  {data.percentage_difference > 0 ? `${data.percentage_difference}% higher than target` : `${Math.abs(data.percentage_difference)}% better than target`} (lower is better)
                 </span>
               </div>
 
               <div>
                 <small style={{ color: '#566055', textTransform: 'uppercase', fontSize: '10px', letterSpacing: '0.08em' }}>
-                  Regulatory Reference EPI
+                  India Standard Target
                 </small>
                 <div style={{ fontSize: '24px', fontWeight: 700, color: '#4a5b48', marginTop: '2px' }}>
-                  {data.benchmark_epi} <span style={{ fontSize: '12px', fontWeight: 400 }}>kWh/m²/yr</span>
+                  {data.benchmark_epi} <span style={{ fontSize: '12px', fontWeight: 400 }}>units/m²/yr</span>
                 </div>
                 <div style={{ display: 'flex', gap: '6px', marginTop: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
                   <span style={{
@@ -191,7 +191,7 @@ export default function ZoneBenchmarkingModal({ room, organization, onClose, isD
                     background: data.rating === 'efficient' ? '#386629' : data.rating === 'standard' ? '#b27b00' : '#b54724',
                     color: '#fff',
                   }}>
-                    {data.rating === 'efficient' ? '✓ High Efficiency' : data.rating === 'standard' ? 'Compliant Baseline' : 'Exceeds Benchmark'}
+                    {data.rating === 'efficient' ? '✓ Very Efficient' : data.rating === 'standard' ? 'Meets Standard' : 'Uses More Than Target'}
                   </span>
                   <span style={{
                     display: 'inline-block',
@@ -203,7 +203,7 @@ export default function ZoneBenchmarkingModal({ room, organization, onClose, isD
                     background: data.benchmark_type === 'statutory_code' ? '#19362a' : '#4a5b48',
                     color: '#f0f9e8',
                   }}>
-                    {data.benchmark_type === 'statutory_code' ? 'Statutory Whole-Building Mandate' : 'Indicative Space-Type Benchmark'}
+                    {data.benchmark_type === 'statutory_code' ? 'Official Building Code' : 'Room Guideline'}
                   </span>
                 </div>
               </div>
@@ -219,10 +219,10 @@ export default function ZoneBenchmarkingModal({ room, organization, onClose, isD
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 600, color: '#19362a' }}>
                   <BookOpen size={13} />
-                  <span>Authoritative Citation ({data.benchmark_year})</span>
+                  <span>Reference Standard ({data.benchmark_year})</span>
                 </div>
                 <span style={{ fontSize: '10px', color: '#798076', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                  {data.climate_zone || 'Composite / Warm-Humid Standard'}
+                  {data.climate_zone || 'India Standard'}
                 </span>
               </div>
               <p style={{ margin: 0, color: '#566055', lineHeight: 1.4 }}>

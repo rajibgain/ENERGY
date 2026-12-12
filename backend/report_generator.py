@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import html
 import io
 from datetime import datetime, timezone
 from typing import Any
@@ -15,7 +16,8 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 
 def _sanitize_csv_cell(value: Any) -> str:
     text = str(value if value is not None else "")
-    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+    stripped = text.lstrip()
+    if (stripped and stripped[0] in ("=", "+", "-", "@")) or (text and text[0] in ("\t", "\r", "\n")):
         return "'" + text
     return text
 
@@ -64,7 +66,9 @@ def build_audit_pdf(
     story.append(Paragraph(f"SyncSpace AI — Energy Audit & Load Forecast Report", title_style))
     story.append(
         Paragraph(
-            f"Organization: <b>{organization.name}</b> ({organization.organization_type}, {organization.state}) "
+            f"Organization: <b>{html.escape(str(organization.name), quote=True)}</b> "
+            f"({html.escape(str(organization.organization_type), quote=True)}, "
+            f"{html.escape(str(organization.state), quote=True)}) "
             f"| Generated: {now_str}",
             subtitle_style,
         )
@@ -204,7 +208,8 @@ def build_audit_pdf(
             story.append(Spacer(1, 3))
             story.append(
                 Paragraph(
-                    f"<b>Recommendation:</b> {rec['title']} ({rec['from_window']} to {rec['to_window']}) — "
+                    f"<b>Recommendation:</b> {html.escape(str(rec['title']), quote=True)} "
+                    f"({html.escape(str(rec['from_window']), quote=True)} to {html.escape(str(rec['to_window']), quote=True)}) — "
                     f"Est. savings <b>INR {rec['estimated_monthly_savings_inr']:,.0f}/month</b>.",
                     body_style,
                 )

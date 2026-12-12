@@ -7,6 +7,7 @@ import csv
 import io
 import math
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import List
 
 import pandas as pd
@@ -318,8 +319,27 @@ def delete_smart_meter(
     db: Session = Depends(get_db),
 ):
     meter = _get_meter_or_404(db, meter_id, context.organization.id)
+    artifact_paths = [
+        row.artifact_path
+        for row in db.query(models.MLModel)
+        .filter(
+            models.MLModel.organization_id == context.organization.id,
+            models.MLModel.meter_id == meter.id,
+        )
+        .all()
+    ]
     db.delete(meter)
     db.commit()
+    artifacts_root = ml_engine.ML_ARTIFACTS_DIR.resolve()
+    for raw_path in artifact_paths:
+        if not raw_path:
+            continue
+        try:
+            resolved = Path(raw_path).resolve()
+            if artifacts_root in resolved.parents:
+                resolved.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 # ── Telemetry Ingestion, CSV Importer & Simulator ──────────────────────────
@@ -334,9 +354,14 @@ def ingest_telemetry(
     packets = payload.packets if isinstance(payload, schemas.TelemetryBatchIn) else [payload]
     grouped: dict[int, list[dict]] = {}
     meters_by_id: dict[int, models.SmartMeter] = {}
+    meter_cache: dict[str, models.SmartMeter] = {}
 
     for pkt in packets:
-        meter = _resolve_meter_by_ref(db, pkt.meter_id, context.organization.id)
+        ref = pkt.meter_id.strip()
+        meter = meter_cache.get(ref)
+        if meter is None:
+            meter = _resolve_meter_by_ref(db, ref, context.organization.id)
+            meter_cache[ref] = meter
         meters_by_id[meter.id] = meter
         ts = _parse_utc_naive(pkt.timestamp)
         voltage = float(pkt.voltage_v)
@@ -417,23 +442,32 @@ def upload_telemetry_csv(
     for idx, row in enumerate(reader, start=2):
         if idx > MAX_TELEMETRY_CSV_ROWS + 1:
             raise HTTPException(status_code=413, detail=f"CSV may contain at most {MAX_TELEMETRY_CSV_ROWS} telemetry rows.")
-        raw_ts = row.get(header_map[ts_key], "")
-        raw_pwr = row.get(header_map[pwr_key], "")
+        raw_ts = (row.get(header_map[ts_key]) or "").strip()
+        raw_pwr = (row.get(header_map[pwr_key]) or "").strip()
         if not raw_ts or not raw_pwr:
             continue
         try:
             ts = _parse_utc_naive(raw_ts)
-            pwr = float(str(raw_pwr).replace(",", ""))
+            pwr = float(raw_pwr.replace(",", ""))
             if not math.isfinite(pwr) or pwr < 0:
                 continue
-        except ValueError:
-            continue
 
-        voltage = float(row[header_map[v_key]]) if v_key and row.get(header_map[v_key]) else 230.0
-        pf = float(row[header_map[pf_key]]) if pf_key and row.get(header_map[pf_key]) else 0.95
-        pf = max(0.0, min(1.0, pf))
-        current = float(row[header_map[c_key]]) if c_key and row.get(header_map[c_key]) else (pwr * 1000.0) / max(voltage * pf, 1.0)
-        temp = float(row[header_map[temp_key]]) if temp_key and row.get(header_map[temp_key]) else 26.0
+            raw_v = (row.get(header_map[v_key]) or "").strip() if v_key else ""
+            voltage = float(raw_v) if raw_v else 230.0
+            raw_pf = (row.get(header_map[pf_key]) or "").strip() if pf_key else ""
+            pf = float(raw_pf) if raw_pf else 0.95
+            if not math.isfinite(voltage) or voltage < 0 or not math.isfinite(pf):
+                continue
+            pf = max(0.0, min(1.0, pf))
+
+            raw_c = (row.get(header_map[c_key]) or "").strip() if c_key else ""
+            current = float(raw_c) if raw_c else (pwr * 1000.0) / max(voltage * pf, 1.0)
+            raw_t = (row.get(header_map[temp_key]) or "").strip() if temp_key else ""
+            temp = float(raw_t) if raw_t else 26.0
+            if not math.isfinite(current) or current < 0 or not math.isfinite(temp) or temp < -50 or temp > 100:
+                continue
+        except (ValueError, TypeError, OverflowError):
+            continue
 
         parsed_rows.append({
             "recorded_at": ts,

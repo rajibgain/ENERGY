@@ -108,14 +108,14 @@ export default function App() {
         fetchApplianceTemplates(),
         fetchMeterSummary(),
         fetchTasks(),
-        fetchBillTrends(),
-        fetchBillForecast(),
       ];
-      if (role !== 'staff') requests.push(fetchBillRecords());
+      if (role !== 'staff') {
+        requests.push(fetchBillTrends(), fetchBillForecast(), fetchBillRecords());
+      }
       const [
         dashboardData, roomsData, sitesData, templatesData = [],
-        meterData = null, tasksData = [], trendsData = [], forecastData = null,
-        billsData = [],
+        meterData = null, tasksData = [],
+        trendsData = [], forecastData = null, billsData = [],
       ] = await Promise.all(requests);
       setDashboard(dashboardData);
       setRooms(roomsData);
@@ -317,7 +317,7 @@ export default function App() {
     }
   };
 
-  if (checkingSession && !session) return <div className="ss-auth-loading"><span className="ss-brand-mark">✳</span><span>Opening your workspace…</span><button className="ss-auth-loading-demo" onClick={startDemo}>Skip to assignment demo <span aria-hidden="true">→</span></button></div>;
+  if (checkingSession && !session) return <div className="ss-auth-loading"><span className="ss-brand-mark">✳</span><span>Opening your workspace…</span><button className="ss-auth-loading-demo" onClick={startDemo}>Try sample demo <span aria-hidden="true">→</span></button></div>;
   const queryParams = new URLSearchParams(window.location.search);
   const fragmentParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
   const hasAuthFlowLink = queryParams.has('invite') || queryParams.has('reset') || queryParams.has('token') || fragmentParams.has('invite') || fragmentParams.has('reset');
@@ -336,6 +336,7 @@ export default function App() {
       forecast={forecast}
       isOnline={isOnline}
       isDemo={isDemo}
+      isNewSignup={Boolean(session?.isNewSignup)}
       refreshing={refreshing}
       lastUpdated={lastUpdated}
       dataError={dataError}

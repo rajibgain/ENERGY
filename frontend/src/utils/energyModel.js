@@ -109,3 +109,47 @@ export function calculateWorkspaceDashboard(rooms, organization) {
     campus_efficiency_score: rooms.length ? Number((totals.efficiencyTotal / rooms.length).toFixed(1)) : 0,
   };
 }
+
+const PROFILE_WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+export function buildScheduleProfile(rooms = [], mode = 'today', referenceDay = null) {
+  const today = referenceDay || new Date().toLocaleDateString('en-US', { weekday: 'long' });
+  const days = mode === 'week' ? PROFILE_WEEKDAYS : [today];
+  const capacity = rooms.reduce((total, room) => total + roomEstimate(room).connectedKw, 0);
+  const segmentsByDay = Object.fromEntries(PROFILE_WEEKDAYS.map((day) => [day.toLowerCase(), []]));
+
+  for (const room of rooms) {
+    const roomKw = roomEstimate(room).activeLoadKw;
+    for (const schedule of room.schedules || []) {
+      const label = String(schedule.day_of_week || '').trim().toLowerCase();
+      const start = timeToMinutes(schedule.start_time);
+      const end = timeToMinutes(schedule.end_time);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start === end) continue;
+      const targetDays = DAILY_LABELS.has(label)
+        ? PROFILE_WEEKDAYS.map((_, idx) => idx)
+        : [PROFILE_WEEKDAYS.findIndex((d) => d.toLowerCase() === label)];
+      for (const dayIdx of targetDays) {
+        if (dayIdx < 0) continue;
+        if (end > start) {
+          segmentsByDay[PROFILE_WEEKDAYS[dayIdx].toLowerCase()].push({ roomKw, start, end });
+        } else {
+          segmentsByDay[PROFILE_WEEKDAYS[dayIdx].toLowerCase()].push({ roomKw, start, end: 1440 });
+          segmentsByDay[PROFILE_WEEKDAYS[(dayIdx + 1) % 7].toLowerCase()].push({ roomKw, start: 0, end });
+        }
+      }
+    }
+  }
+
+  const points = Array.from({ length: 25 }, (_, hour) => {
+    let scheduledKw = 0;
+    for (const day of days) {
+      const daySegments = segmentsByDay[day.toLowerCase()] || [];
+      for (const seg of daySegments) {
+        const activeMinutes = Math.max(0, Math.min((hour + 1) * 60, seg.end) - Math.max(hour * 60, seg.start));
+        scheduledKw += seg.roomKw * Math.min(60, activeMinutes) / 60;
+      }
+    }
+    return { hour, load: scheduledKw / days.length };
+  });
+  return { points, capacity, hasSchedules: rooms.some((room) => (room.schedules || []).length > 0) };
+}

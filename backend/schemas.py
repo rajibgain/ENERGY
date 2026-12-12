@@ -1,10 +1,31 @@
 from datetime import date, datetime, time
+import math
 from typing import Literal, Optional
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 Role = Literal["owner", "admin", "manager", "staff"]
+_VALID_SCHEDULE_DAYS = {
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "everyday", "daily", "all days",
+}
+
+
+def _strip_non_empty(value: Optional[str], field_label: str, min_length: int = 1) -> Optional[str]:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if len(cleaned) < min_length:
+        raise ValueError(f"{field_label} must be at least {min_length} non-whitespace character(s).")
+    return cleaned
+
+
+def _require_finite(value: Optional[float], field_label: str) -> Optional[float]:
+    if value is not None and not math.isfinite(value):
+        raise ValueError(f"{field_label} must be a finite number.")
+    return value
 
 
 def validate_strong_password(value: str) -> str:
@@ -59,9 +80,15 @@ class OrganizationUpdate(BaseModel):
     @field_validator("payment_portal_url")
     @classmethod
     def provider_url_requires_https(cls, value):
-        if value and not value.startswith("https://"):
-            raise ValueError("The provider bill-pay URL must use HTTPS.")
-        return value
+        if value is None:
+            return value
+        cleaned = value.strip()
+        if not cleaned:
+            return ""
+        parsed = urlsplit(cleaned)
+        if parsed.scheme.lower() != "https" or not parsed.netloc or parsed.username or parsed.password:
+            raise ValueError("The provider bill-pay URL must be a valid HTTPS URL.")
+        return cleaned
 
 
 class UserView(BaseModel):
@@ -90,6 +117,11 @@ class RegisterRequest(BaseModel):
     @classmethod
     def password_meets_strength_rules(cls, value):
         return validate_strong_password(value)
+
+    @field_validator("full_name", "organization_name", "organization_type", "state")
+    @classmethod
+    def required_text_not_blank(cls, value, info):
+        return _strip_non_empty(value, info.field_name.replace("_", " ").title(), min_length=2)
 
 
 class LoginRequest(BaseModel):
@@ -144,6 +176,11 @@ class InvitationRegisterRequest(BaseModel):
     full_name: str = Field(min_length=2, max_length=120)
     password: str = Field(min_length=1, max_length=128)
 
+    @field_validator("full_name")
+    @classmethod
+    def full_name_not_blank(cls, value):
+        return _strip_non_empty(value, "Full name", min_length=2)
+
 
 class InvitationCreate(BaseModel):
     email: str = Field(min_length=3, max_length=254)
@@ -167,8 +204,20 @@ class SiteFields(BaseModel):
     latitude: Optional[float] = Field(default=None, ge=-90, le=90)
     longitude: Optional[float] = Field(default=None, ge=-180, le=180)
 
+    @field_validator("name", "state")
+    @classmethod
+    def site_required_text(cls, value, info):
+        return _strip_non_empty(value, info.field_name.title(), min_length=2)
+
+    @field_validator("address", "city")
+    @classmethod
+    def site_optional_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
     @model_validator(mode="after")
     def coordinates_are_a_pair(self):
+        _require_finite(self.latitude, "Latitude")
+        _require_finite(self.longitude, "Longitude")
         if (self.latitude is None) != (self.longitude is None):
             raise ValueError("Enter both latitude and longitude to place a map pin.")
         return self
@@ -210,8 +259,16 @@ class ApplianceBase(BaseModel):
     load_factor: float = Field(default=1.0, ge=0.05, le=1.0)
     standby_watts: float = Field(default=0.0, ge=0, le=10_000_000)
 
+    @field_validator("name")
+    @classmethod
+    def name_not_blank(cls, value):
+        return _strip_non_empty(value, "Equipment name", min_length=1)
+
     @model_validator(mode="after")
     def standby_cannot_exceed_rated_power(self):
+        _require_finite(self.power_watts, "Power watts")
+        _require_finite(self.load_factor, "Load factor")
+        _require_finite(self.standby_watts, "Standby watts")
         if self.standby_watts > self.power_watts * self.load_factor:
             raise ValueError("Standby watts cannot exceed the estimated active load.")
         return self
@@ -246,6 +303,20 @@ class ScheduleBase(BaseModel):
     start_time: time
     end_time: time
 
+    @field_validator("day_of_week")
+    @classmethod
+    def valid_day_label(cls, value):
+        cleaned = _strip_non_empty(value, "Day of week", min_length=2)
+        if cleaned.lower() not in _VALID_SCHEDULE_DAYS:
+            raise ValueError("Day of week must be a weekday (Monday–Sunday) or Everyday/Daily.")
+        return cleaned
+
+    @model_validator(mode="after")
+    def non_zero_schedule_duration(self):
+        if self.start_time == self.end_time:
+            raise ValueError("Schedule start and end times cannot be identical.")
+        return self
+
 
 class ScheduleCreate(ScheduleBase):
     pass
@@ -265,6 +336,16 @@ class RoomBase(BaseModel):
     zone_type: str = Field(default="general", max_length=60)
     area_sqm: Optional[float] = Field(default=None, gt=0, le=1_000_000)
 
+    @field_validator("name", "block", "zone_type")
+    @classmethod
+    def room_text_not_blank(cls, value, info):
+        return _strip_non_empty(value, info.field_name.replace("_", " ").title(), min_length=1)
+
+    @field_validator("area_sqm")
+    @classmethod
+    def room_area_finite(cls, value):
+        return _require_finite(value, "Floor area")
+
 
 class RoomCreate(RoomBase):
     appliances: list[ApplianceBase] = Field(default_factory=list, max_length=50)
@@ -276,6 +357,16 @@ class RoomUpdate(BaseModel):
     site_id: Optional[int] = Field(default=None, gt=0)
     zone_type: Optional[str] = Field(default=None, min_length=1, max_length=60)
     area_sqm: Optional[float] = Field(default=None, gt=0, le=1_000_000)
+
+    @field_validator("name", "block", "zone_type")
+    @classmethod
+    def room_update_text_not_blank(cls, value, info):
+        return _strip_non_empty(value, info.field_name.replace("_", " ").title(), min_length=1)
+
+    @field_validator("area_sqm")
+    @classmethod
+    def room_update_area_finite(cls, value):
+        return _require_finite(value, "Floor area")
 
 
 class RoomSiteUpdate(BaseModel):
@@ -298,9 +389,29 @@ class BillCreate(BaseModel):
     amount: float = Field(gt=0, le=1_000_000_000)
     due_date: date
 
+    @field_validator("biller", "state")
+    @classmethod
+    def bill_required_text(cls, value, info):
+        return _strip_non_empty(value, info.field_name.title(), min_length=2)
+
+    @field_validator("site")
+    @classmethod
+    def bill_site_not_blank(cls, value):
+        return _strip_non_empty(value, "Site", min_length=1)
+
+    @field_validator("amount")
+    @classmethod
+    def bill_amount_finite(cls, value):
+        return _require_finite(value, "Amount")
+
 
 class BillPaymentRecord(BaseModel):
     payment_reference: str = Field(min_length=2, max_length=100)
+
+    @field_validator("payment_reference")
+    @classmethod
+    def payment_ref_not_blank(cls, value):
+        return _strip_non_empty(value, "Payment reference", min_length=2)
 
 
 class BillStatusUpdate(BaseModel):
@@ -370,7 +481,12 @@ class AuditTaskCreate(BaseModel):
     assigned_to: Optional[str] = Field(default=None, max_length=120)
     due_date: Optional[date] = None
     priority: Literal["low", "medium", "high", "critical"] = "medium"
-    room_id: Optional[int] = None
+    room_id: Optional[int] = Field(default=None, gt=0)
+
+    @field_validator("title")
+    @classmethod
+    def title_not_blank(cls, value):
+        return _strip_non_empty(value, "Task title", min_length=2)
 
 
 class AuditTaskUpdate(BaseModel):
@@ -380,9 +496,19 @@ class AuditTaskUpdate(BaseModel):
     due_date: Optional[date] = None
     priority: Optional[Literal["low", "medium", "high", "critical"]] = None
     status: Optional[Literal["open", "in_progress", "completed", "cancelled"]] = None
-    room_id: Optional[int] = None
-    before_reading_kwh: Optional[float] = None
-    after_reading_kwh: Optional[float] = None
+    room_id: Optional[int] = Field(default=None, gt=0)
+    before_reading_kwh: Optional[float] = Field(default=None, ge=0, le=1_000_000_000)
+    after_reading_kwh: Optional[float] = Field(default=None, ge=0, le=1_000_000_000)
+
+    @field_validator("title")
+    @classmethod
+    def update_title_not_blank(cls, value):
+        return _strip_non_empty(value, "Task title", min_length=2)
+
+    @field_validator("before_reading_kwh", "after_reading_kwh")
+    @classmethod
+    def readings_finite(cls, value, info):
+        return _require_finite(value, info.field_name)
 
 
 class AuditTaskView(BaseModel):
@@ -467,6 +593,16 @@ class SmartMeterCreate(BaseModel):
     location_tag: str = Field(default="", max_length=100)
     room_id: Optional[int] = Field(default=None, gt=0)
 
+    @field_validator("meter_code", "zone_name")
+    @classmethod
+    def meter_text_not_blank(cls, value, info):
+        return _strip_non_empty(value, info.field_name.replace("_", " ").title(), min_length=2)
+
+    @field_validator("rated_capacity_kw")
+    @classmethod
+    def meter_capacity_finite(cls, value):
+        return _require_finite(value, "Rated capacity")
+
 
 class SmartMeterUpdate(BaseModel):
     zone_name: Optional[str] = Field(default=None, min_length=2, max_length=100)
@@ -475,6 +611,16 @@ class SmartMeterUpdate(BaseModel):
     location_tag: Optional[str] = Field(default=None, max_length=100)
     room_id: Optional[int] = Field(default=None, gt=0)
     is_active: Optional[bool] = None
+
+    @field_validator("zone_name")
+    @classmethod
+    def meter_update_zone_not_blank(cls, value):
+        return _strip_non_empty(value, "Zone name", min_length=2)
+
+    @field_validator("rated_capacity_kw")
+    @classmethod
+    def meter_update_capacity_finite(cls, value):
+        return _require_finite(value, "Rated capacity")
 
 
 class SmartMeterView(BaseModel):
@@ -501,6 +647,16 @@ class TelemetryPacketIn(BaseModel):
     power_factor: float = Field(default=0.95, ge=0.0, le=1.0)
     ambient_temp_c: float = Field(default=26.0, ge=-40, le=80)
     source: str = Field(default="rest_stream", max_length=40)
+
+    @field_validator("meter_id")
+    @classmethod
+    def telemetry_meter_not_blank(cls, value):
+        return _strip_non_empty(value, "Meter ID", min_length=1)
+
+    @field_validator("active_power_kw", "voltage_v", "current_a", "power_factor", "ambient_temp_c")
+    @classmethod
+    def telemetry_values_finite(cls, value, info):
+        return _require_finite(value, info.field_name)
 
 
 class TelemetryBatchIn(BaseModel):
@@ -652,6 +808,16 @@ class TariffSlabCreate(BaseModel):
     end_hour: int = Field(ge=0, le=23)
     rate_per_kwh: float = Field(ge=0, le=1000)
     is_peak: bool = False
+
+    @field_validator("slab_name")
+    @classmethod
+    def slab_name_not_blank(cls, value):
+        return _strip_non_empty(value, "Slab name", min_length=2)
+
+    @field_validator("rate_per_kwh")
+    @classmethod
+    def slab_rate_finite(cls, value):
+        return _require_finite(value, "Rate per kWh")
 
 
 class TariffSlabView(TariffSlabCreate):

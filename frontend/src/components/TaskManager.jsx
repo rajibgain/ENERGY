@@ -130,16 +130,16 @@ export default function TaskManager({ tasks, rooms, organization, onRefresh, isD
   const preview = calculatePreviewSavings();
 
   return (
-    <section className="ss-card ss-tasks-section" id="tasks">
+    <section className="ss-card ss-tasks-section" id="tasks" data-section>
       <div className="ss-card-heading">
         <div>
-          <div className="ss-kicker"><span className="ss-kicker-dot" /> ACTION REGISTER</div>
-          <h2>Energy Tasks & Audit Log</h2>
-          <p>Assign facility retrofits, operational changes, and record before-and-after meter readings to log proven savings.</p>
+          <div className="ss-kicker"><span className="ss-kicker-dot" /> SAVING ACTIONS</div>
+          <h2>Energy Saving Tasks &amp; Proof</h2>
+          <p>List energy-saving fixes (like switching to LEDs or adding AC timers) and enter before-and-after meter readings to prove real savings.</p>
         </div>
         {canManage && (
           <button className="ss-btn-subtle" onClick={() => setCreateModal(true)}>
-            <Plus size={14} /> New Audit Task
+            <Plus size={14} /> New Saving Task
           </button>
         )}
       </div>
@@ -239,8 +239,8 @@ export default function TaskManager({ tasks, rooms, organization, onRefresh, isD
                     display: 'flex',
                     justifyContent: 'space-between',
                   }}>
-                    <span>Proven Savings Logged:</span>
-                    <strong>{task.verified_savings_kwh} kWh saved (₹{task.verified_savings_inr?.toLocaleString('en-IN')})</strong>
+                    <span>Verified Savings Logged:</span>
+                    <strong>{task.verified_savings_kwh} units saved (₹{task.verified_savings_inr?.toLocaleString('en-IN')})</strong>
                   </div>
                 )}
 
@@ -258,7 +258,7 @@ export default function TaskManager({ tasks, rooms, organization, onRefresh, isD
                           });
                         }}
                       >
-                        <Check size={12} /> Log Meter Verification
+                        <Check size={12} /> Verify Meter Savings
                       </button>
                     )}
                     {task.status === 'open' && (
@@ -292,7 +292,7 @@ export default function TaskManager({ tasks, rooms, organization, onRefresh, isD
         <div className="ss-modal-backdrop" onClick={() => setCreateModal(false)}>
           <div className="ss-modal" onClick={(e) => e.stopPropagation()}>
             <div className="ss-modal-head">
-              <h3>Create Audit Task</h3>
+              <h3>Create Saving Task</h3>
               <button className="ss-modal-close" onClick={() => setCreateModal(false)}>✕</button>
             </div>
             <form onSubmit={handleCreate}>
@@ -302,26 +302,26 @@ export default function TaskManager({ tasks, rooms, organization, onRefresh, isD
                   <input
                     type="text"
                     required
-                    placeholder="e.g. Install programmable timer on HVAC"
+                    placeholder="e.g. Put automatic timer on AC"
                     value={draft.title}
                     onChange={(e) => setDraft({ ...draft, title: e.target.value })}
                   />
                 </label>
                 <label className="ss-form-label">
-                  <span>Description</span>
+                  <span>Notes / Details</span>
                   <textarea
                     rows={2}
-                    placeholder="Specific retrofit or operational requirement..."
+                    placeholder="Describe what needs to be changed or fixed..."
                     value={draft.description}
                     onChange={(e) => setDraft({ ...draft, description: e.target.value })}
                   />
                 </label>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                   <label className="ss-form-label">
-                    <span>Assigned Owner</span>
+                    <span>Assigned To</span>
                     <input
                       type="text"
-                      placeholder="Name or email"
+                      placeholder="Person's name"
                       value={draft.assigned_to}
                       onChange={(e) => setDraft({ ...draft, assigned_to: e.target.value })}
                     />
@@ -378,16 +378,16 @@ export default function TaskManager({ tasks, rooms, organization, onRefresh, isD
         <div className="ss-modal-backdrop" onClick={() => setVerifyModal(null)}>
           <div className="ss-modal" onClick={(e) => e.stopPropagation()}>
             <div className="ss-modal-head">
-              <h3>Record Meter Verification</h3>
+              <h3>Verify Real Meter Savings</h3>
               <button className="ss-modal-close" onClick={() => setVerifyModal(null)}>✕</button>
             </div>
             <form onSubmit={handleSaveVerification}>
               <p style={{ fontSize: '13px', color: '#566055', marginBottom: '14px' }}>
-                Logging before and after meter readings validates the physical intervention and converts theoretical estimates into proven savings.
+                Enter the meter reading before and after your fix to calculate the exact electricity units and money saved.
               </p>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '16px' }}>
                 <label className="ss-form-label">
-                  <span>Baseline Reading (Before, kWh)</span>
+                  <span>Reading Before Fix (units / kWh)</span>
                   <input
                     type="number"
                     step="0.1"
@@ -398,7 +398,7 @@ export default function TaskManager({ tasks, rooms, organization, onRefresh, isD
                   />
                 </label>
                 <label className="ss-form-label">
-                  <span>Post-Retrofit Reading (After, kWh)</span>
+                  <span>Reading After Fix (units / kWh)</span>
                   <input
                     type="number"
                     step="0.1"

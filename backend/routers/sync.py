@@ -409,7 +409,7 @@ def get_campus_dashboard(
     context: AuthContext = Depends(require_roles("owner", "admin", "manager", "staff")),
     db: Session = Depends(get_db),
 ):
-    all_rooms = crud.get_rooms(db, organization_id=context.organization.id)
+    all_rooms = crud.get_rooms(db, organization_id=context.organization.id, limit=None)
     tariff = tariff_rate if tariff_rate is not None else context.organization.effective_tariff_rate
     emissions_factor = carbon_factor if carbon_factor is not None else context.organization.carbon_factor
     daily_hours = operating_hours if operating_hours is not None else context.organization.operating_hours
@@ -688,7 +688,7 @@ def get_modeled_vs_measured_summary(
     db: Session = Depends(get_db),
 ):
     # Calculate modeled monthly energy for organization
-    rooms = crud.get_rooms(db, organization_id=context.organization.id)
+    rooms = crud.get_rooms(db, organization_id=context.organization.id, limit=None)
     total_daily_modeled_kwh = 0.0
     for r in rooms:
         analysis = services.calculate_room_waste(

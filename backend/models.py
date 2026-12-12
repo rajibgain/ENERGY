@@ -270,6 +270,7 @@ class SmartMeter(Base):
     readings = relationship("TelemetryReading", back_populates="meter", cascade="all, delete-orphan")
     forecasts = relationship("LoadForecast", back_populates="meter", cascade="all, delete-orphan")
     anomalies = relationship("AnomalyAlert", back_populates="meter", cascade="all, delete-orphan")
+    ml_models = relationship("MLModel", back_populates="meter", cascade="all, delete-orphan")
 
 
 class TelemetryReading(Base):
@@ -314,6 +315,8 @@ class MLModel(Base):
     residual_std = Column(Float, nullable=False, default=0.0)
     artifact_path = Column(String(400), nullable=False)
     is_production = Column(Boolean, nullable=False, default=False)
+
+    meter = relationship("SmartMeter", back_populates="ml_models")
 
 
 class LoadForecast(Base):

@@ -81,29 +81,29 @@ function WhatIfCalculator({ rooms, organization }) {
   return <article className="ss-card ss-scenario-card">
     <div className="ss-scenario-heading">
       <span className="ss-scenario-icon"><Calculator size={17} /></span>
-      <div><div className="ss-kicker"><span className="ss-kicker-dot" /> PLANNING SCENARIO</div><h3>What if you changed the schedule?</h3></div>
+      <div><div className="ss-kicker"><span className="ss-kicker-dot" /> SCHEDULE &amp; APPLIANCE SAVINGS</div><h3>What if you changed daily habits?</h3></div>
     </div>
-    <p className="ss-scenario-copy">Adjust the operating assumptions to estimate daily savings against the current timetable.</p>
+    <p className="ss-scenario-copy">Move the sliders below to estimate how small changes could lower your monthly electricity bill.</p>
 
-    {!summary.hasSchedules && <div className="ss-scenario-empty">Add a schedule to at least one zone before comparing operating scenarios.</div>}
+    {!summary.hasSchedules && <div className="ss-scenario-empty">Add a timetable to at least one room before testing savings scenarios.</div>}
 
     <div className="ss-scenario-controls">
-      <ScenarioField label="Reduce scheduled runtime per zone" value={cutHours} min={0} max={maxCut} step={0.5} unit=" h" onChange={setCutHours} hint="Each zone is capped at its scheduled hours/day." />
-      <ScenarioField label="Lighting power reduction after LED upgrade" value={lightingReduction} min={0} max={80} unit="%" onChange={setLightingReduction} hint={`${summary.lightCount} equipment item${summary.lightCount === 1 ? '' : 's'} matched by name; adjust this planning assumption.`} />
+      <ScenarioField label="Turn rooms off earlier (hours per day)" value={cutHours} min={0} max={maxCut} step={0.5} unit=" h" onChange={setCutHours} hint="Capped at each room's current scheduled hours." />
+      <ScenarioField label="Lighting power saved by switching to LEDs" value={lightingReduction} min={0} max={80} unit="%" onChange={setLightingReduction} hint={`Matches ${summary.lightCount} light item${summary.lightCount === 1 ? '' : 's'} in your rooms.`} />
       <div className="ss-setpoint-controls">
-        <label className="ss-scenario-number"><span>Current AC setpoint</span><div><input type="number" min="16" max="32" step="0.5" value={currentSetpoint} onChange={(event) => setCurrentSetpoint(Number(event.target.value))} /><b>°C</b></div></label>
-        <label className="ss-scenario-number"><span>Scenario setpoint</span><div><input type="number" min="16" max="32" step="0.5" value={proposedSetpoint} onChange={(event) => setProposedSetpoint(Number(event.target.value))} /><b>°C</b></div></label>
+        <label className="ss-scenario-number"><span>Current AC temperature</span><div><input type="number" min="16" max="32" step="0.5" value={currentSetpoint} onChange={(event) => setCurrentSetpoint(Number(event.target.value))} /><b>°C</b></div></label>
+        <label className="ss-scenario-number"><span>Higher AC temperature</span><div><input type="number" min="16" max="32" step="0.5" value={proposedSetpoint} onChange={(event) => setProposedSetpoint(Number(event.target.value))} /><b>°C</b></div></label>
       </div>
-      <ScenarioField label="Assumed cooling reduction per °C increase" value={coolingSavingPerDegree} min={0} max={10} step={0.5} unit="%/°C" onChange={setCoolingSavingPerDegree} hint={`${summary.coolingCount} equipment item${summary.coolingCount === 1 ? '' : 's'} matched by name; this is an editable assumption, not a measured result.`} />
-      <label className="ss-scenario-number ss-investment-field"><span>Estimated one-time project cost <small>(optional)</small></span><div><b>₹</b><input type="number" min="0" step="1000" value={investment} onChange={(event) => setInvestment(event.target.value)} placeholder="Enter a quote" /></div></label>
+      <ScenarioField label="AC power saved per 1°C warmer" value={coolingSavingPerDegree} min={0} max={10} step={0.5} unit="%/°C" onChange={setCoolingSavingPerDegree} hint={`Matches ${summary.coolingCount} AC/cooling item${summary.coolingCount === 1 ? '' : 's'} in your rooms.`} />
+      <label className="ss-scenario-number ss-investment-field"><span>Estimated upgrade cost <small>(optional)</small></span><div><b>₹</b><input type="number" min="0" step="1000" value={investment} onChange={(event) => setInvestment(event.target.value)} placeholder="Enter cost" /></div></label>
     </div>
 
     <div className="ss-scenario-results">
-      <div><span>Potential daily savings</span><strong>{summary.hasSchedules ? <>{fixed(summary.savingsKwh)} <small>kWh</small></> : '—'}</strong><em>{summary.hasSchedules ? `${money(summary.dailyRupees)} / day · ${fixed(summary.dailyCarbon)} kg CO₂e / day` : 'Add a timetable to estimate'}</em></div>
-      <div><span>Monthly estimate · 30 days</span><strong>{summary.hasSchedules ? money(summary.monthlySavings) : '—'}</strong><em>{summary.hasSchedules ? `${fixed(summary.monthlyKwh)} kWh · baseline ${fixed(summary.baselineKwh)} → scenario ${fixed(summary.scenarioKwh)} kWh/day` : 'Add a timetable to estimate'}</em></div>
-      <div><span>Simple payback</span><strong>{summary.paybackMonths ? `${fixed(summary.paybackMonths)} months` : '—'}</strong><em>{summary.paybackMonths ? 'Using the project cost you entered' : 'Enter a project quote and savings above zero'}</em></div>
+      <div><span>Estimated daily savings</span><strong>{summary.hasSchedules ? <>{fixed(summary.savingsKwh)} <small>units</small></> : '—'}</strong><em>{summary.hasSchedules ? `${money(summary.dailyRupees)} / day · ${fixed(summary.dailyCarbon)} kg CO₂ / day` : 'Add a timetable first'}</em></div>
+      <div><span>Monthly savings (30 days)</span><strong>{summary.hasSchedules ? money(summary.monthlySavings) : '—'}</strong><em>{summary.hasSchedules ? `${fixed(summary.monthlyKwh)} units · ${fixed(summary.baselineKwh)} → ${fixed(summary.scenarioKwh)} units/day` : 'Add a timetable first'}</em></div>
+      <div><span>Time to earn back cost</span><strong>{summary.paybackMonths ? `${fixed(summary.paybackMonths)} months` : '—'}</strong><em>{summary.paybackMonths ? 'Based on the upgrade cost entered' : 'Enter an upgrade cost above'}</em></div>
     </div>
-      <p className="ss-scenario-foot"><Leaf size={13} /> Uses appliance load factors, standby watts and imported schedules. Savings are modeled as active load shifted to standby; LED and cooling percentages are editable assumptions, with cooling reduction capped at 50%. Verify results against meter readings or a separate measured-usage analysis.</p>
+      <p className="ss-scenario-foot"><Leaf size={13} /> Planning estimate based on your room appliances and timetables. Check real meter readings to confirm actual savings.</p>
   </article>;
 }
 
@@ -134,30 +134,30 @@ function SolarEstimator({ organization }) {
   return <article className="ss-card ss-scenario-card ss-solar-card">
     <div className="ss-scenario-heading">
       <span className="ss-scenario-icon is-solar"><Sun size={17} /></span>
-      <div><div className="ss-kicker"><span className="ss-kicker-dot" /> ROOFTOP SOLAR · KOLKATA</div><h3>Estimate roof potential</h3></div>
+      <div><div className="ss-kicker"><span className="ss-kicker-dot" /> ROOFTOP SOLAR CALCULATOR</div><h3>Check your roof’s solar potential</h3></div>
     </div>
-    <p className="ss-scenario-copy">A first-pass estimate using the Kolkata yield range of 4.5–5.0 kWh per kWp per day.</p>
+    <p className="ss-scenario-copy">Quick estimate of how much solar electricity your roof could generate and save each month.</p>
     <div className="ss-solar-inputs">
       <label className="ss-scenario-number"><span>Total roof area</span><div><input type="number" min="0" step="1" value={roofArea} onChange={(event) => setRoofArea(event.target.value)} placeholder="e.g. 250" /><b>m²</b></div></label>
-      <label className="ss-scenario-number"><span>Usable roof area</span><div><input type="number" min="1" max="100" step="1" value={usablePercent} onChange={(event) => setUsablePercent(Math.min(100, Math.max(1, Number(event.target.value))))} /><b>%</b></div></label>
-      <label className="ss-scenario-number"><span>Roof area per 1 kWp</span><div><input type="number" min="1" max="100" step="0.1" value={areaPerKwp} onChange={(event) => setAreaPerKwp(Number(event.target.value))} /><b>m²</b></div></label>
-      <label className="ss-scenario-number"><span>Solar yield</span><div><input type="number" min="4.5" max="5" step="0.05" value={dailyYield} onChange={(event) => setDailyYield(Math.min(5, Math.max(4.5, Number(event.target.value))))} /><b>kWh/kWp/day</b></div></label>
-      <label className="ss-scenario-number ss-investment-field"><span>Installer quote <small>(optional)</small></span><div><b>₹/kWp</b><input type="number" min="0" step="1000" value={quotePerKwp} onChange={(event) => setQuotePerKwp(event.target.value)} placeholder="Enter a quote" /></div></label>
+      <label className="ss-scenario-number"><span>Sun-ready roof space</span><div><input type="number" min="1" max="100" step="1" value={usablePercent} onChange={(event) => setUsablePercent(Math.min(100, Math.max(1, Number(event.target.value))))} /><b>%</b></div></label>
+      <label className="ss-scenario-number"><span>Space per 1 kW solar</span><div><input type="number" min="1" max="100" step="0.1" value={areaPerKwp} onChange={(event) => setAreaPerKwp(Number(event.target.value))} /><b>m²</b></div></label>
+      <label className="ss-scenario-number"><span>Daily sunlight output</span><div><input type="number" min="4.5" max="5" step="0.05" value={dailyYield} onChange={(event) => setDailyYield(Math.min(5, Math.max(4.5, Number(event.target.value))))} /><b>units/kW/day</b></div></label>
+      <label className="ss-scenario-number ss-investment-field"><span>Installer price <small>(optional)</small></span><div><b>₹/kW</b><input type="number" min="0" step="1000" value={quotePerKwp} onChange={(event) => setQuotePerKwp(event.target.value)} placeholder="Enter a quote" /></div></label>
     </div>
     <div className="ss-solar-results">
-      <div><span>Estimated system size</span><strong>{hasRoofInput ? <>{fixed(estimates.systemSize, 2)} <small>kWp</small></> : '—'}</strong></div>
-      <div><span>Estimated generation</span><strong>{hasRoofInput ? <>{fixed(estimates.dailyEnergy)} <small>kWh/day</small></> : '—'}</strong><em>{hasRoofInput ? `${fixed(estimates.monthlyEnergy)} kWh / 30 days` : 'Enter roof area to estimate'}</em></div>
-      <div><span>Bill value offset estimate</span><strong>{hasRoofInput ? <>{money(estimates.monthlyValue)} <small>/ month</small></> : '—'}</strong><em>{hasRoofInput ? `At the configured tariff of ₹${fixed(organization.tariffRate, 2)}/kWh` : 'Enter roof area to estimate'}</em></div>
-      <div><span>Simple payback</span><strong>{estimates.paybackMonths ? `${fixed(estimates.paybackMonths)} months` : '—'}</strong><em>{estimates.paybackMonths ? `Quote-based estimated cost ${money(estimates.cost)}` : 'Enter roof area and an installer quote'}</em></div>
+      <div><span>Recommended solar size</span><strong>{hasRoofInput ? <>{fixed(estimates.systemSize, 2)} <small>kW</small></> : '—'}</strong></div>
+      <div><span>Power generated</span><strong>{hasRoofInput ? <>{fixed(estimates.dailyEnergy)} <small>units/day</small></> : '—'}</strong><em>{hasRoofInput ? `${fixed(estimates.monthlyEnergy)} units / 30 days` : 'Enter roof area above'}</em></div>
+      <div><span>Estimated bill savings</span><strong>{hasRoofInput ? <>{money(estimates.monthlyValue)} <small>/ month</small></> : '—'}</strong><em>{hasRoofInput ? `At ₹${fixed(organization.tariffRate, 2)} per unit` : 'Enter roof area above'}</em></div>
+      <div><span>Time to earn back cost</span><strong>{estimates.paybackMonths ? `${fixed(estimates.paybackMonths)} months` : '—'}</strong><em>{estimates.paybackMonths ? `Est. system cost ${money(estimates.cost)}` : 'Enter roof area & installer price'}</em></div>
     </div>
-    <p className="ss-scenario-foot"><Wallet size={13} /> Assumes all generation offsets grid purchases at the blended tariff; exports, self-consumption timing, shading, orientation, tilt, structural capacity, local approvals, system losses and actual installer pricing are not modeled. The 9.3 m²/kWp area density is an editable rough planning reference; replace it with a site-specific design.</p>
+    <p className="ss-scenario-foot"><Wallet size={13} /> Rough first-pass estimate (does not include roof shading, local solar policies, or battery cost). Always confirm with a certified solar installer.</p>
   </article>;
 }
 
 export default function ScenarioTools({ rooms, organization }) {
   return <section id="simulator" data-section className="ss-simulator-section">
-    <div className="ss-section-caption"><span>PLAN BEFORE YOU INVEST</span><span>SCENARIOS · ESTIMATES</span></div>
-    <div className="ss-simulator-heading"><div><div className="ss-kicker"><span className="ss-kicker-dot" /> WHAT-IF WORKSPACE</div><h2>Explore the <em>next move.</em></h2><p>Change schedules, equipment assumptions, or roof inputs to compare planning estimates. Nothing here controls building equipment.</p></div></div>
+    <div className="ss-section-caption"><span>TEST SAVING IDEAS</span><span>CALCULATORS</span></div>
+    <div className="ss-simulator-heading"><div><div className="ss-kicker"><span className="ss-kicker-dot" /> SAVINGS CALCULATORS</div><h2>See how small changes <em>save money.</em></h2><p>Experiment freely with schedules, LED/AC upgrades, or rooftop solar—nothing here affects real equipment.</p></div></div>
     <div className="ss-simulator-grid"><WhatIfCalculator rooms={rooms} organization={organization} /><SolarEstimator organization={organization} /></div>
   </section>;
 }

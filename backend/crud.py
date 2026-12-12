@@ -20,15 +20,16 @@ def get_room(db: Session, room_id: int, organization_id: int):
     )
 
 
-def get_rooms(db: Session, organization_id: int, skip: int = 0, limit: int = 100):
-    return (
+def get_rooms(db: Session, organization_id: int, skip: int = 0, limit: int | None = 100):
+    query = (
         db.query(models.Room)
         .options(joinedload(models.Room.appliances), joinedload(models.Room.schedules))
         .filter(models.Room.organization_id == organization_id)
         .offset(skip)
-        .limit(limit)
-        .all()
     )
+    if limit is not None:
+        query = query.limit(limit)
+    return query.all()
 
 
 def get_site(db: Session, site_id: int, organization_id: int):

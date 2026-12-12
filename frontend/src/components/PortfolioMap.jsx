@@ -215,9 +215,9 @@ export default function PortfolioMap({
   const hasCoordinates = selectedSite && selectedSite.latitude != null && selectedSite.longitude != null;
   const isPdf = selectedSite?.schematic_filename?.toLowerCase().endsWith('.pdf');
   const mappedCount = sites.filter((site) => site.latitude != null && site.longitude != null).length;
-  const currentSchematicError = schematicError?.siteId === selectedSite?.id ? schematicError.message : '';
+  const currentSchematicError = selectedSite && schematicError?.siteId === selectedSite.id ? schematicError.message : '';
   const currentSchematicPreview = selectedSite?.schematic_data_url
-    || (schematicPreview?.siteId === selectedSite?.id ? schematicPreview.src : '');
+    || (selectedSite && schematicPreview?.siteId === selectedSite.id ? schematicPreview.src : '');
 
   return (
     <>
@@ -225,11 +225,11 @@ export default function PortfolioMap({
         <div className="ss-section-caption"><span>YOUR ORGANIZATION · LOCATIONS</span><span>{String(sites.length).padStart(2, '0')} SITES</span></div>
         <div className="ss-locations-heading">
           <div>
-            <div className="ss-kicker"><span className="ss-kicker-dot" /> SITES & BUILDING PLANS</div>
-            <h2>Every place,<br /><em>on the map.</em></h2>
-            <p>See locations in this organization, then explore blocks, rooms and their energy details.</p>
+            <div className="ss-kicker"><span className="ss-kicker-dot" /> BUILDINGS &amp; FLOOR PLANS</div>
+            <h2>Every building,<br /><em>on the map.</em></h2>
+            <p>Pick a building below to see its map pin, floors, rooms, and appliances.</p>
           </div>
-          {canManage && <button className="ss-button ss-button-primary" onClick={() => openSiteModal()}><Plus size={15} /> Add location</button>}
+          {canManage && <button className="ss-button ss-button-primary" onClick={() => openSiteModal()}><Plus size={15} /> Add building</button>}
         </div>
 
         <div className="ss-location-layout">
@@ -259,14 +259,14 @@ export default function PortfolioMap({
         {selectedSite && <div className="ss-building-view">
           <div className="ss-building-view-head">
             <div><div className="ss-kicker"><span className="ss-kicker-dot" /> {selectedSite.name.toUpperCase()}</div><h3>Blocks & rooms</h3><p>{siteRooms.length} monitored spaces · Select a room to see equipment and schedules.</p></div>
-            {canManage && <><input ref={fileInput} type="file" className="ss-hidden-input" accept=".png,.jpg,.jpeg,.webp,.pdf,image/png,image/jpeg,image/webp,application/pdf" onChange={(event) => uploadSchematic(event.target.files?.[0])} /><button className="ss-button ss-button-quiet" disabled={uploadBusy} onClick={() => fileInput.current?.click()}>{uploadBusy ? <span className="ss-spin"><UploadCloud size={14} /></span> : <UploadCloud size={14} />}{selectedSite.has_schematic ? 'Replace schematic' : 'Upload schematic'}</button></>}
+            {canManage && <><input ref={fileInput} type="file" className="ss-hidden-input" accept=".png,.jpg,.jpeg,.webp,.pdf,image/png,image/jpeg,image/webp,application/pdf" onChange={(event) => uploadSchematic(event.target.files?.[0])} /><button className="ss-button ss-button-quiet" disabled={uploadBusy} onClick={() => fileInput.current?.click()}>{uploadBusy ? <span className="ss-spin"><UploadCloud size={14} /></span> : <UploadCloud size={14} />}{selectedSite.has_schematic ? 'Replace floor plan' : 'Upload floor plan'}</button></>}
           </div>
           {locationError && <div className="ss-location-operation-error" role="status">{locationError}</div>}
           {currentSchematicError && <div className="ss-schematic-error" role="status">{currentSchematicError}</div>}
           <div className="ss-building-view-grid">
             <div className="ss-schematic-card ss-card">
-              <div className="ss-schematic-card-head"><span><FileImage size={14} /> OPTIONAL BUILDING SCHEMATIC</span>{selectedSite.has_schematic && canManage && <button onClick={clearSchematic} disabled={uploadBusy} aria-label="Remove building schematic" title="Remove schematic"><X size={14} /></button>}</div>
-              {selectedSite.has_schematic ? currentSchematicError ? <div className="ss-schematic-empty"><FileText size={20} /><span>{currentSchematicError}</span></div> : !currentSchematicPreview ? <div className="ss-schematic-empty"><span className="ss-spin"><UploadCloud size={18} /></span><span>Loading saved plan…</span></div> : isPdf ? <iframe className="ss-schematic-pdf" src={currentSchematicPreview} title={`${selectedSite.name} building schematic`} /> : <img className="ss-schematic-image" src={currentSchematicPreview} alt={`${selectedSite.name} building schematic`} /> : <div className="ss-schematic-empty"><span className="ss-schematic-symbol"><Building2 size={21} /></span><strong>Room blocks work without a file.</strong><span>Upload a PNG, JPG, WEBP or PDF if you want the original building plan beside the room map.</span>{canManage && <button className="ss-text-action" onClick={() => fileInput.current?.click()}>Choose a schematic <UploadCloud size={13} /></button>}</div>}
+              <div className="ss-schematic-card-head"><span><FileImage size={14} /> FLOOR PLAN (OPTIONAL)</span>{selectedSite.has_schematic && canManage && <button onClick={clearSchematic} disabled={uploadBusy} aria-label="Remove floor plan" title="Remove floor plan"><X size={14} /></button>}</div>
+              {selectedSite.has_schematic ? currentSchematicError ? <div className="ss-schematic-empty"><FileText size={20} /><span>{currentSchematicError}</span></div> : !currentSchematicPreview ? <div className="ss-schematic-empty"><span className="ss-spin"><UploadCloud size={18} /></span><span>Loading saved floor plan…</span></div> : isPdf ? <iframe className="ss-schematic-pdf" src={currentSchematicPreview} title={`${selectedSite.name} floor plan`} /> : <img className="ss-schematic-image" src={currentSchematicPreview} alt={`${selectedSite.name} floor plan`} /> : <div className="ss-schematic-empty"><span className="ss-schematic-symbol"><Building2 size={21} /></span><strong>Rooms work fine without a floor plan.</strong><span>Optional: upload a PNG, JPG, WEBP or PDF floor plan if you want to see it beside your rooms.</span>{canManage && <button className="ss-text-action" onClick={() => fileInput.current?.click()}>Upload a floor plan <UploadCloud size={13} /></button>}</div>}
               {selectedSite.has_schematic && <div className="ss-schematic-filename"><FileText size={12} />{selectedSite.schematic_filename || 'Building schematic'}<span>PRIVATE TO THIS ORGANIZATION</span></div>}
             </div>
 

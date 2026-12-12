@@ -3,14 +3,14 @@ import { Bot, LoaderCircle, MessageCircle, Send, ShieldCheck, Sparkles, X } from
 import { askEnergyAdvisor, errorMessage } from '../services/api';
 
 const STARTER_QUESTIONS = [
-  'Where can I reduce energy waste?',
-  'Make me a 30-day energy plan.',
-  'Which zones should I review first?',
-  'How can I lower operating costs?',
+  'Where am I wasting the most electricity?',
+  'Give me a simple 30-day saving plan.',
+  'Which rooms should I check first?',
+  'How can I lower my monthly bill?',
 ];
 
 const makeMessage = (role, content) => ({ id: `${Date.now()}-${Math.random()}`, role, content });
-const welcomeMessage = makeMessage('assistant', 'Hi, I’m your energy advisor. Ask about your workspace, energy-saving ideas, or an action plan.');
+const welcomeMessage = makeMessage('assistant', 'Hi! I’m your energy helper. Ask me in plain English how to save electricity, cut bills, or fix waste in your rooms.');
 
 export default function EnergyAdvisor({ isDemo, isOnline }) {
   const [open, setOpen] = useState(false);

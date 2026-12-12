@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import hashlib
 import os
 import re
@@ -162,7 +162,12 @@ def register_from_invitation(payload: schemas.InvitationRegisterRequest, request
     email = normalized_email(payload.email)
     invitation = db.query(models.Invitation).filter(models.Invitation.token_hash == invite_digest(payload.token)).first()
     now = models.utc_now()
-    if not invitation or invitation.accepted_at or invitation.expires_at <= now:
+    expires_at = (
+        invitation.expires_at.replace(tzinfo=timezone.utc)
+        if invitation and invitation.expires_at.tzinfo is None
+        else (invitation.expires_at.astimezone(timezone.utc) if invitation else None)
+    )
+    if not invitation or invitation.accepted_at or expires_at <= now:
         raise HTTPException(status_code=400, detail="This invitation is invalid or has expired.")
     if invitation.email != email:
         raise HTTPException(status_code=403, detail="Use the email address this invitation was sent to.")

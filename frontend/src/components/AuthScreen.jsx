@@ -119,7 +119,7 @@ export default function AuthScreen({ onAuthenticated, onDemo }) {
             })
             : await signInWithGoogle(credential);
           window.history.replaceState({}, '', window.location.pathname);
-          onAuthenticated(result);
+          onAuthenticated(isSignup ? { ...result, isNewSignup: true } : result);
         } catch (requestError) {
           setError(errorMessage(requestError, 'Google sign-in did not work. Please try again.'));
         } finally {
@@ -208,7 +208,7 @@ export default function AuthScreen({ onAuthenticated, onDemo }) {
           ? await signUp(form)
           : await signIn({ email: form.email, password: form.password });
       window.history.replaceState({}, '', window.location.pathname);
-      onAuthenticated(result);
+      onAuthenticated((isSignup || Boolean(inviteToken)) ? { ...result, isNewSignup: true } : result);
     } catch (requestError) {
       setError(errorMessage(requestError, 'We could not verify those details. Please try again.'));
     } finally {
@@ -220,11 +220,11 @@ export default function AuthScreen({ onAuthenticated, onDemo }) {
     <main className="ss-auth-page">
       <section className="ss-auth-showcase" aria-label="SyncSpace energy intelligence">
         <div className="ss-auth-showcase-grain" />
-        <a className="ss-auth-brand" href={import.meta.env.BASE_URL} aria-label="SyncSpace home"><span className="ss-auth-brand-mark"><Zap size={17} fill="currentColor" /></span><span><strong>syncspace</strong><small>Energy intelligence</small></span></a>
+        <a className="ss-auth-brand" href={import.meta.env.BASE_URL} aria-label="SyncSpace home"><span className="ss-auth-brand-mark"><Zap size={17} fill="currentColor" /></span><span><strong>syncspace</strong><small>Simple energy tracking</small></span></a>
         <div className="ss-auth-story">
-          <span className="ss-auth-kicker"><i /> ENERGY, IN EVERY SPACE</span>
-          <h1>Make every<br />watt work <em>harder.</em></h1>
-          <p>A calmer way to see energy across every building, team and site you operate.</p>
+          <span className="ss-auth-kicker"><i /> EASY ELECTRICITY MANAGEMENT</span>
+          <h1>See where power goes,<br />save <em>every day.</em></h1>
+          <p>Track electricity across your buildings and rooms, spot hidden waste, and lower your monthly bills—no technical background needed.</p>
         </div>
         <div className="ss-auth-showcase-bottom"><span><Leaf size={14} /> Built for the places that power your work</span><span>01 — INDIA</span></div>
       </section>
@@ -233,13 +233,13 @@ export default function AuthScreen({ onAuthenticated, onDemo }) {
         <div className="ss-auth-mobile-brand"><span className="ss-auth-brand-mark"><Zap size={16} fill="currentColor" /></span><strong>syncspace</strong></div>
         <div className="ss-auth-card">
           <div className="ss-auth-card-mark"><span><Building2 size={17} /></span><i><Sparkles size={12} /></i></div>
-          <div className="ss-auth-eyebrow"><span className="ss-auth-live-dot" /> {inviteToken ? 'TEAM INVITATION' : isPasswordReset ? 'PASSWORD RESET' : isRecoveryRequest ? 'ACCOUNT RECOVERY' : 'YOUR ENERGY WORKSPACE'}</div>
-          <h2>{inviteToken ? <>Join your<br /><em>organization.</em></> : isPasswordReset ? <>Choose a<br /><em>new password.</em></> : isRecoveryRequest ? <>Recover your<br /><em>workspace.</em></> : isSignup ? <>Start with<br /><em>your organization.</em></> : <>Welcome<br /><em>back.</em></>}</h2>
-          <p className="ss-auth-intro">{inviteToken ? 'Enter your password to accept this workspace invitation. If you already have an account, use its current password.' : isPasswordReset ? 'Choose a strong password to secure your account. This link can be used once.' : isRecoveryRequest ? 'Enter your work email. If it is registered, we will send a reset link.' : isSignup ? 'Create an owner account, then invite your team with the right level of access.' : 'Sign in to pick up where your organization left off.'}</p>
+          <div className="ss-auth-eyebrow"><span className="ss-auth-live-dot" /> {inviteToken ? 'TEAM INVITATION' : isPasswordReset ? 'PASSWORD RESET' : isRecoveryRequest ? 'ACCOUNT RECOVERY' : 'YOUR ENERGY ACCOUNT'}</div>
+          <h2>{inviteToken ? <>Join your<br /><em>team.</em></> : isPasswordReset ? <>Choose a<br /><em>new password.</em></> : isRecoveryRequest ? <>Recover your<br /><em>account.</em></> : isSignup ? <>Set up<br /><em>your account.</em></> : <>Welcome<br /><em>back.</em></>}</h2>
+          <p className="ss-auth-intro">{inviteToken ? 'Enter a password to join your team’s workspace. If you already have an account, use your existing password.' : isPasswordReset ? 'Choose a strong password for your account. This link works once.' : isRecoveryRequest ? 'Enter your email address. If it is registered, we will send a reset link.' : isSignup ? 'Create your account and organization—a quick interactive tutorial will guide you through everything once you sign in.' : 'Sign in to view your buildings, rooms, and electricity bills.'}</p>
 
           {!inviteToken && !resetToken && !isRecoveryRequest && <div className="ss-auth-tabs" role="tablist" aria-label="Account access">
             <button type="button" role="tab" aria-selected={!isSignup} className={!isSignup ? 'is-active' : ''} onClick={() => changeMode('login')}>Sign in</button>
-            <button type="button" role="tab" aria-selected={isSignup} className={isSignup ? 'is-active' : ''} onClick={() => changeMode('signup')}>Create workspace</button>
+            <button type="button" role="tab" aria-selected={isSignup} className={isSignup ? 'is-active' : ''} onClick={() => changeMode('signup')}>Create account</button>
           </div>}
 
           <form className="ss-auth-form" onSubmit={submit}>
@@ -273,7 +273,7 @@ export default function AuthScreen({ onAuthenticated, onDemo }) {
             {GOOGLE_CLIENT_ID ? <div className="ss-google-button-wrap"><div ref={googleButtonRef} className="ss-google-button" />{googleError && <small className="ss-google-error">{googleError}</small>}</div> : <div className="ss-google-unavailable"><strong>Google sign-in needs setup</strong><small>Configure a Google web client ID to enable it here.</small></div>}
           </div>}
 
-          {mode === 'login' && !inviteToken && !resetToken && <div className="ss-auth-demo-wrap"><button className="ss-auth-demo-button" type="button" onClick={onDemo}><span><Sparkles size={15} /></span><span><strong>Explore the assignment demo</strong><small>Open a sample campus · no account needed</small></span><ArrowRight size={15} /></button><p>Illustrative data only. You can explore the energy model and try the workspace tools.</p></div>}
+          {mode === 'login' && !inviteToken && !resetToken && <div className="ss-auth-demo-wrap"><button className="ss-auth-demo-button" type="button" onClick={onDemo}><span><Sparkles size={15} /></span><span><strong>Try interactive sample demo</strong><small>Explore a sample campus · no sign-up needed</small></span><ArrowRight size={15} /></button><p>Includes sample buildings, rooms, bills, and a guided tutorial so you can see how everything works.</p></div>}
 
           <div className="ss-auth-assurance"><ShieldCheck size={15} /><span>Private to your organization. Roles are checked on every request.</span></div>
           {!inviteToken && !resetToken && !isRecoveryRequest && <p className="ss-auth-switch">{isSignup ? 'Already have a workspace?' : 'New to SyncSpace?'} <button type="button" onClick={() => changeMode(isSignup ? 'login' : 'signup')}>{isSignup ? 'Sign in' : 'Create an organization'}</button></p>}

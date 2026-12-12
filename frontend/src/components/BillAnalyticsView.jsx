@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import {
-  ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Legend, CartesianGrid, Cell
+  ResponsiveContainer, ComposedChart, Bar, Line, XAxis, YAxis, Tooltip, Legend, CartesianGrid, Cell
 } from 'recharts';
 import { TrendingUp, TrendingDown, Minus, Sparkles } from 'lucide-react';
 
@@ -14,9 +14,9 @@ export default function BillAnalyticsView({ billTrends, forecast }) {
     <section className="ss-card ss-bill-analytics" id="bill-analytics">
       <div className="ss-card-heading">
         <div>
-          <div className="ss-kicker"><span className="ss-kicker-dot" /> FINANCIAL INTELLIGENCE</div>
-          <h2>Bill Trends & Machine Learning Forecast</h2>
-          <p>Statistical rolling-average anomaly detection and predictive next-month regression modeling.</p>
+          <div className="ss-kicker"><span className="ss-kicker-dot" /> BILL SUMMARY &amp; PREDICTION</div>
+          <h2>Monthly Bills &amp; Next-Month Estimate</h2>
+          <p>Spots unusually high electricity bills automatically and estimates what next month’s bill may look like.</p>
         </div>
       </div>
 
@@ -36,7 +36,7 @@ export default function BillAnalyticsView({ billTrends, forecast }) {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
               <span style={{ fontSize: '10px', letterSpacing: '0.15em', textTransform: 'uppercase', color: '#adc66c', fontWeight: 700 }}>
                 <Sparkles size={12} style={{ display: 'inline', marginRight: '4px', verticalAlign: '-1px' }} />
-                NEXT-MONTH PREDICTIVE FORECAST
+                ESTIMATED NEXT MONTH BILL
               </span>
               <span style={{
                 fontSize: '11px',
@@ -64,8 +64,8 @@ export default function BillAnalyticsView({ billTrends, forecast }) {
           </div>
 
           <div style={{ borderTop: '1px solid rgba(240,240,232,0.12)', paddingTop: '12px', marginTop: '16px', display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: 'rgba(240,240,232,0.6)' }}>
-            <span>Target Month: <strong>{forecast?.predicted_month || 'Next'}</strong></span>
-            <span>Model Fit (R²): <strong>{((forecast?.confidence_r2 || 0) * 100).toFixed(0)}%</strong></span>
+            <span>For Month: <strong>{forecast?.predicted_month || 'Next'}</strong></span>
+            <span>Prediction Confidence: <strong>{((forecast?.confidence_r2 || 0) * 100).toFixed(0)}%</strong></span>
           </div>
         </div>
 
@@ -81,19 +81,19 @@ export default function BillAnalyticsView({ billTrends, forecast }) {
         }}>
           <div>
             <span style={{ fontSize: '10px', letterSpacing: '0.15em', textTransform: 'uppercase', color: anomaliesCount > 0 ? '#b54724' : '#386629', fontWeight: 700 }}>
-              STATISTICAL ANOMALY SURVEILLANCE
+              UNUSUALLY HIGH BILL CHECK
             </span>
             <div style={{ fontSize: '24px', fontWeight: 600, color: anomaliesCount > 0 ? '#943216' : '#234917', margin: '8px 0 4px' }}>
-              {anomaliesCount} Flagged Month{anomaliesCount === 1 ? '' : 's'}
+              {anomaliesCount} High-Bill Month{anomaliesCount === 1 ? '' : 's'}
             </div>
             <p style={{ margin: 0, fontSize: '12px', color: '#566055' }}>
               {anomaliesCount > 0
-                ? 'Flagged months have electricity expenditures exceeding 20% above their 3-month rolling average.'
-                : 'No statistical anomalies detected. Expenditures remain within the normal 20% variance window.'}
+                ? 'These months jumped more than 20% higher than your usual 3-month average.'
+                : 'No unusual spikes found. Your bills stayed within 20% of your recent 3-month average.'}
             </p>
           </div>
           <div style={{ borderTop: '1px solid rgba(0,0,0,0.06)', paddingTop: '10px', marginTop: '12px', fontSize: '11px', color: '#798076' }}>
-            Criteria: Month expenditure &gt; 1.20 × rolling average(M-3, M-2, M-1)
+            Rule: Flagged if a month is &gt; 20% above the previous 3 months’ average
           </div>
         </div>
       </div>
@@ -105,21 +105,21 @@ export default function BillAnalyticsView({ billTrends, forecast }) {
           <span style={{ fontSize: '12px', color: '#798076' }}>Add records to the electricity ledger to visualize expenditure trends.</span>
         </div>
       ) : (
-        <div style={{ width: '100%', height: 280, marginTop: '12px' }}>
+        <div style={{ width: '100%', height: 290, marginTop: '12px' }}>
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={billTrends} margin={{ top: 15, right: 20, left: -5, bottom: 5 }}>
+            <ComposedChart data={billTrends} margin={{ top: 15, right: 20, left: -5, bottom: 5 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e1e3d8" vertical={false} />
               <XAxis dataKey="month" stroke="#798076" fontSize={11} tickLine={false} />
               <YAxis stroke="#798076" fontSize={11} tickLine={false} tickFormatter={(v) => `₹${(v / 1000).toFixed(0)}k`} />
               <Tooltip
-                contentStyle={{ background: '#fafaf5', borderColor: '#e1e3d8', borderRadius: '8px', fontSize: '12px' }}
+                contentStyle={{ background: '#162a20', borderColor: 'rgba(197,237,133,0.28)', color: '#f5f4e9', borderRadius: '10px', fontSize: '12px' }}
                 formatter={(val, name, item) => [
-                  `₹${val.toLocaleString('en-IN')}${item.payload.is_anomaly ? ' ⚠️ (>20% Spike Anomaly)' : ''}`,
-                  name === 'total_amount' ? 'Billed Amount' : '3-Mo Rolling Avg'
+                  `₹${Number(val).toLocaleString('en-IN')}${name === 'Billed Total (₹)' && item.payload.is_anomaly ? ' ⚠ >20% Spike' : ''}`,
+                  name
                 ]}
               />
               <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '10px' }} />
-              <Bar dataKey="total_amount" name="Billed Total (₹)">
+              <Bar dataKey="total_amount" name="Billed Total (₹)" radius={[6, 6, 0, 0]} maxBarSize={54}>
                 {billTrends.map((entry, index) => (
                   <Cell
                     key={`cell-${index}`}
@@ -127,7 +127,16 @@ export default function BillAnalyticsView({ billTrends, forecast }) {
                   />
                 ))}
               </Bar>
-            </BarChart>
+              <Line
+                type="monotone"
+                dataKey="rolling_avg"
+                name="3-Mo Rolling Avg (₹)"
+                stroke="#7da34a"
+                strokeWidth={2.2}
+                dot={{ r: 3.5, fill: '#7da34a' }}
+                connectNulls={false}
+              />
+            </ComposedChart>
           </ResponsiveContainer>
         </div>
       )}

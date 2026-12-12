@@ -205,7 +205,7 @@ def delete_task(
 
 @router.get("/analytics/bill-trends/", response_model=List[schemas.BillTrendItem])
 def get_bill_trends(
-    context: AuthContext = Depends(require_roles("owner", "admin", "manager", "staff")),
+    context: AuthContext = Depends(require_roles("owner", "admin", "manager")),
     db: Session = Depends(get_db),
 ):
     bills = (
@@ -260,7 +260,7 @@ def get_bill_trends(
 
 @router.get("/analytics/forecast/", response_model=schemas.BillForecastView)
 def get_bill_forecast(
-    context: AuthContext = Depends(require_roles("owner", "admin", "manager", "staff")),
+    context: AuthContext = Depends(require_roles("owner", "admin", "manager")),
     db: Session = Depends(get_db),
 ):
     bills = (
@@ -339,7 +339,7 @@ def get_bill_forecast(
 
     # Fallback when fewer than 2 historical bill records exist:
     # Use current modeled consumption as baseline
-    rooms = crud.get_rooms(db, organization_id=context.organization.id)
+    rooms = crud.get_rooms(db, organization_id=context.organization.id, limit=None)
     daily_modeled = sum(
         services.calculate_room_waste(
             room=r,
@@ -505,7 +505,12 @@ def dispatch_automated_alerts(
             ):
                 bill_alerts_sent += 1
 
-    rooms = db.query(models.Room).filter(models.Room.organization_id == org.id).all()
+    rooms = (
+        db.query(models.Room)
+        .options(joinedload(models.Room.appliances), joinedload(models.Room.schedules))
+        .filter(models.Room.organization_id == org.id)
+        .all()
+    )
     gap_alerts_sent = 0
     for room in rooms:
         analysis = services.calculate_room_waste(

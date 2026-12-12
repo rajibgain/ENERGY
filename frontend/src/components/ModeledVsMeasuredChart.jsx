@@ -65,12 +65,12 @@ export default function ModeledVsMeasuredChart({ summary, onRefresh, isDemo, can
   };
 
   return (
-    <section className="ss-card ss-modeled-measured" id="measured-analytics">
+    <section className="ss-card ss-modeled-measured" id="measured-analytics" data-section>
       <div className="ss-card-heading">
         <div>
-          <div className="ss-kicker"><span className="ss-kicker-dot" /> EMPIRICAL VALIDATION</div>
-          <h2>Modeled vs. Measured Energy</h2>
-          <p>Compare theoretical schedule calculations against real-world interval meter data.</p>
+          <div className="ss-kicker"><span className="ss-kicker-dot" /> ESTIMATE VS. REALITY</div>
+          <h2>Estimated vs. Actual Meter Usage</h2>
+          <p>Compare what your room timetables predicted against real readings from your electricity meter.</p>
         </div>
         <div style={{ display: 'flex', gap: '8px' }}>
           {canManage && (
@@ -83,34 +83,34 @@ export default function ModeledVsMeasuredChart({ summary, onRefresh, isDemo, can
 
       <div className="ss-analytics-summary-grid">
         <div className="ss-sub-metric">
-          <small>Modeled Total</small>
-          <strong>{(summary?.total_modeled_kwh || 0).toLocaleString('en-IN')} <span>kWh</span></strong>
-          <span>Theoretical schedule baseline</span>
+          <small>Expected Total (From Timetables)</small>
+          <strong>{(summary?.total_modeled_kwh || 0).toLocaleString('en-IN')} <span>units (kWh)</span></strong>
+          <span>Based on room schedules</span>
         </div>
         <div className="ss-sub-metric">
-          <small>Measured Meter Total</small>
-          <strong>{(summary?.total_measured_kwh || 0).toLocaleString('en-IN')} <span>kWh</span></strong>
-          <span>{hasData ? 'Verified CSV interval upload' : 'No meter data uploaded yet'}</span>
+          <small>Actual Meter Total</small>
+          <strong>{(summary?.total_measured_kwh || 0).toLocaleString('en-IN')} <span>units (kWh)</span></strong>
+          <span>{hasData ? 'From uploaded meter CSV' : 'No meter CSV uploaded yet'}</span>
         </div>
         <div className="ss-sub-metric">
-          <small>Model Gap (Variance)</small>
+          <small>Difference</small>
           <strong style={{ color: (summary?.net_gap_kwh || 0) < 0 ? '#b54724' : '#56734c' }}>
-            {(summary?.net_gap_kwh || 0).toLocaleString('en-IN')} <span>kWh</span>
+            {(summary?.net_gap_kwh || 0).toLocaleString('en-IN')} <span>units (kWh)</span>
           </strong>
-          <span>{(summary?.net_gap_kwh || 0) < 0 ? 'Exceeding schedule model' : 'Operating under rated capacity'}</span>
+          <span>{(summary?.net_gap_kwh || 0) < 0 ? 'Using more than planned' : 'Within planned usage'}</span>
         </div>
       </div>
 
       {!hasData ? (
         <div className="ss-chart-empty" style={{ margin: '24px 0' }}>
           <div className="ss-empty-mark"><Activity size={22} /></div>
-          <strong>No interval meter data uploaded yet</strong>
+          <strong>No meter readings uploaded yet</strong>
           <p style={{ margin: '6px 0 16px', color: '#798076', fontSize: '13px' }}>
-            SyncSpace uses CSV meter uploads (no live hardware needed) to benchmark theoretical models against measured reality.
+            Upload a simple CSV file of past meter readings (no smart hardware needed) to see how your real usage compares to your plan.
           </p>
           {canManage && (
             <button className="ss-btn-subtle" onClick={() => setUploadModal(true)}>
-              <UploadCloud size={14} /> Upload Historical Meter CSV
+              <UploadCloud size={14} /> Upload Past Meter CSV
             </button>
           )}
         </div>
@@ -126,8 +126,8 @@ export default function ModeledVsMeasuredChart({ summary, onRefresh, isDemo, can
                 formatter={(val) => [`${val.toLocaleString('en-IN')} kWh`]}
               />
               <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '10px' }} />
-              <Bar dataKey="modeled_kwh" name="Modeled Schedule Baseline" fill="#accf65" radius={[4, 4, 0, 0]} />
-              <Bar dataKey="measured_kwh" name="Actual Meter Upload" fill="#19362a" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="modeled_kwh" name="Expected (From Timetables)" fill="#accf65" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="measured_kwh" name="Actual Meter Readings" fill="#19362a" radius={[4, 4, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -137,12 +137,12 @@ export default function ModeledVsMeasuredChart({ summary, onRefresh, isDemo, can
         <div className="ss-modal-backdrop" onClick={() => setUploadModal(false)}>
           <div className="ss-modal" onClick={(e) => e.stopPropagation()}>
             <div className="ss-modal-head">
-              <h3>Upload Historical Interval Meter Data</h3>
+              <h3>Upload Past Meter Readings (CSV)</h3>
               <button className="ss-modal-close" onClick={() => setUploadModal(false)}>✕</button>
             </div>
             <form onSubmit={handleUpload}>
               <p style={{ fontSize: '13px', color: '#566055', marginBottom: '16px' }}>
-                Upload historical interval meter readings as a CSV. Required headers: <code>timestamp</code>, <code>kwh</code>. Optional: <code>room_name</code>.
+                Upload a spreadsheet (.csv) with your meter readings. Required columns: <code>timestamp</code> and <code>kwh</code>. Optional: <code>room_name</code>.
               </p>
 
               <div style={{ padding: '16px', background: '#f5f5ee', borderRadius: '8px', marginBottom: '16px' }}>

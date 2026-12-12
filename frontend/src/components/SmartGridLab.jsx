@@ -44,6 +44,7 @@ import {
   fetchSmartMeters,
   fetchTariffProjection,
   generateMeterForecast,
+  ingestTelemetry,
   promoteMlModel,
   resolveAnomaly,
   runAnomalyBenchmark,
@@ -66,11 +67,39 @@ const SEVERITY_COLORS = {
 };
 
 const METER_TYPES = [
-  { value: 'main_incomer', label: 'Main Incomer' },
-  { value: 'hvac', label: 'HVAC Chiller / AC' },
+  { value: 'main_incomer', label: 'Main Building Meter' },
+  { value: 'hvac', label: 'AC / Cooling Meter' },
   { value: 'lighting', label: 'Lighting Circuit' },
-  { value: 'lab_equipment', label: 'Lab / Equipment Bus' },
+  { value: 'lab_equipment', label: 'Lab / Heavy Equipment' },
 ];
+
+function SmartGridTooltip({ active, payload, label }) {
+  if (!active || !payload || !payload.length) return null;
+  const row = payload[0]?.payload || {};
+  return (
+    <div className="ss-sg-tooltip">
+      <strong>{label}</strong>
+      {row.actual_kw != null && (
+        <div><span>Actual Power</span><span>{row.actual_kw} kW</span></div>
+      )}
+      {row.predicted_kw != null && (
+        <div><span>Predicted Power</span><span>{row.predicted_kw} kW</span></div>
+      )}
+      {Array.isArray(row.ci_band) && (
+        <div><span>Expected Range</span><span>{row.ci_band[0]} – {row.ci_band[1]} kW</span></div>
+      )}
+      {row.voltage_v != null && (
+        <div><span>Voltage</span><span>{row.voltage_v} V</span></div>
+      )}
+      {row.tariff_rate != null && (
+        <div><span>Electricity Rate</span><span>₹{row.tariff_rate}/unit</span></div>
+      )}
+      {row.anomaly_label && (
+        <div style={{ color: '#ff9f87', marginTop: '4px' }}><span>Alert</span><span>{row.anomaly_label}</span></div>
+      )}
+    </div>
+  );
+}
 
 export default function SmartGridLab({ rooms = [], organization, isDemo, canManage }) {
   const [meters, setMeters] = useState([]);
@@ -438,6 +467,78 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
     }
   };
 
+  const handleSendLivePacket = async (kind) => {
+    if (!selectedMeter) return;
+    const cap = Number(selectedMeter.rated_capacity_kw || 50);
+    const now = new Date();
+    const baseKw = Number((cap * 0.48).toFixed(2));
+    const packetSpec = {
+      normal: { active_power_kw: baseKw, voltage_v: 230.2, power_factor: 0.96, label: 'Normal reading' },
+      spike: { active_power_kw: Number((cap * 0.96).toFixed(2)), voltage_v: 228.1, power_factor: 0.93, label: 'Peak spike (+95%)' },
+      sag: { active_power_kw: baseKw, voltage_v: 192.4, power_factor: 0.73, label: '192V voltage sag' },
+      drop: { active_power_kw: 0.0, voltage_v: 230.0, power_factor: 0.95, label: '0 kW sensor drop' },
+    }[kind];
+
+    if (isDemo) {
+      const tsIso = now.toISOString();
+      const newPoint = {
+        id: Date.now(),
+        meter_id: selectedMeter.id,
+        recorded_at: tsIso,
+        active_power_kw: packetSpec.active_power_kw,
+        voltage_v: packetSpec.voltage_v,
+        current_a: Number(((packetSpec.active_power_kw * 1000) / Math.max(packetSpec.voltage_v * packetSpec.power_factor, 1)).toFixed(1)),
+        power_factor: packetSpec.power_factor,
+        ambient_temp_c: 28.5,
+        kwh_energy: packetSpec.active_power_kw,
+        is_interpolated: false,
+        source: 'live_demo_stream',
+      };
+      setForecastData((prev) => prev ? { ...prev, actual_series: [...(prev.actual_series || []).slice(-47), newPoint] } : prev);
+      if (kind !== 'normal') {
+        const typeMap = { spike: 'peak_spike', sag: 'voltage_sag', drop: 'sensor_drop' };
+        setAnomalies((prev) => [{
+          id: Date.now(),
+          organization_id: 9001,
+          meter_id: selectedMeter.id,
+          meter_code: selectedMeter.meter_code,
+          zone_name: selectedMeter.zone_name,
+          detected_at: tsIso,
+          anomaly_type: typeMap[kind],
+          severity: kind === 'drop' || kind === 'sag' ? 'critical' : 'high',
+          actual_kw: packetSpec.active_power_kw,
+          expected_kw: baseKw,
+          residual_kw: Number((packetSpec.active_power_kw - baseKw).toFixed(2)),
+          anomaly_score: 0.92,
+          detection_method: 'hybrid',
+          status: 'open',
+          resolution_note: null,
+        }, ...prev]);
+      }
+      setNotice(`Streamed live packet (${packetSpec.label}) to ${selectedMeter.meter_code}.`);
+      return;
+    }
+
+    setBusy('packet');
+    try {
+      const res = await ingestTelemetry({
+        meter_id: selectedMeter.meter_code,
+        timestamp: now.toISOString(),
+        active_power_kw: packetSpec.active_power_kw,
+        voltage_v: packetSpec.voltage_v,
+        power_factor: packetSpec.power_factor,
+        ambient_temp_c: 28.5,
+        source: 'rest_stream',
+      });
+      setNotice(res.message);
+      await loadMeterDetails(selectedMeter.id, horizonHours);
+    } catch (err) {
+      setNotice(errorMessage(err, 'Live packet ingestion failed.'));
+    } finally {
+      setBusy('');
+    }
+  };
+
   const handleCreateSlab = async (e) => {
     e.preventDefault();
     if (isDemo) {
@@ -587,30 +688,30 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
   return (
     <section id="smart-grid" data-section className="ss-smart-grid-section" style={{ marginTop: '36px' }}>
       <div className="ss-section-caption">
-        <span>SMART GRID AI · STLF &amp; ANOMALIES</span>
-        <span>04 — ML ENGINE</span>
+        <span>SMART METERS &amp; ALERTS</span>
+        <span>04 — PREDICTIONS</span>
       </div>
 
       <div className="ss-card ss-smart-grid-card">
         <div className="ss-card-heading" style={{ flexWrap: 'wrap', gap: '14px' }}>
           <div>
-            <div className="ss-kicker"><span className="ss-kicker-dot" /> SHORT-TERM LOAD FORECASTING &amp; SURVEILLANCE</div>
-            <h2>Smart Meter Telemetry &amp; Anomaly Engine</h2>
+            <div className="ss-kicker"><span className="ss-kicker-dot" /> POWER FORECAST &amp; PROBLEM ALERTS</div>
+            <h2>Smart Meter Forecast &amp; Unusual Usage Alerts</h2>
             <p>
-              High-frequency ingestion, cyclical &amp; lag feature engineering, XGBoost/MLP/Ridge forecasting (1h–168h),
-              Isolation Forest + 3σ hybrid anomaly detection, and Time-of-Use cost optimization.
+              Predict how much power you will need for the next 1 to 7 days, get alerts for sudden spikes or overnight waste,
+              and see cheaper times of day to run heavy appliances.
             </p>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
             <button type="button" className="ss-btn-subtle" onClick={handleDownloadPdf} disabled={Boolean(busy)}>
-              <FileText size={14} /> Audit PDF
+              <FileText size={14} /> Report PDF
             </button>
             <button type="button" className="ss-btn-subtle" onClick={handleDownloadCsv} disabled={Boolean(busy)}>
-              <Download size={14} /> Audit CSV
+              <Download size={14} /> Report CSV
             </button>
             {canManage && (
               <button type="button" className="ss-button ss-button-primary" onClick={() => setMeterModal(true)}>
-                <Plus size={14} /> Register Meter
+                <Plus size={14} /> Add Meter
               </button>
             )}
           </div>
@@ -623,10 +724,35 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
           </div>
         )}
 
+        {/* 3-Step Guided Pipeline Status */}
+        <div className="ss-sg-steps" aria-label="Forecasting workflow progress">
+          <div className={'ss-sg-step' + (selectedMeter ? ' is-done' : '')}>
+            <span className="ss-sg-step-num">{selectedMeter ? '✓' : '1'}</span>
+            <div>
+              <strong>1. Add a Meter</strong>
+              <small>{selectedMeter ? `${selectedMeter.meter_code} ready` : 'Add your main meter or room meter'}</small>
+            </div>
+          </div>
+          <div className={'ss-sg-step' + ((forecastData?.actual_series?.length || 0) >= 24 ? ' is-done' : '')}>
+            <span className="ss-sg-step-num">{(forecastData?.actual_series?.length || 0) >= 24 ? '✓' : '2'}</span>
+            <div>
+              <strong>2. Load Power Readings</strong>
+              <small>{forecastData?.actual_series?.length ? `${forecastData.actual_series.length} hourly readings loaded` : 'Try 14-day sample or upload CSV'}</small>
+            </div>
+          </div>
+          <div className={'ss-sg-step' + (prodModel ? ' is-done' : '')}>
+            <span className="ss-sg-step-num">{prodModel ? '✓' : '3'}</span>
+            <div>
+              <strong>3. Predict &amp; Spot Issues</strong>
+              <small>{prodModel ? `${prodModel.algorithm} active (Error ${prodModel.mape_score?.toFixed(1)}%)` : 'Predict power & flag unusual spikes'}</small>
+            </div>
+          </div>
+        </div>
+
         {/* Meter Selector & Action Toolbar */}
         <div className="ss-sg-toolbar">
           <div className="ss-sg-meter-select">
-            <label htmlFor="ss-meter-picker">ACTIVE SMART METER</label>
+            <label htmlFor="ss-meter-picker">SELECTED METER</label>
             <select
               id="ss-meter-picker"
               value={selectedMeter?.id || ''}
@@ -634,7 +760,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
               disabled={meters.length === 0}
             >
               {meters.length === 0 ? (
-                <option value="">No smart meters registered</option>
+                <option value="">No smart meters added yet</option>
               ) : (
                 meters.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -646,7 +772,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
           </div>
 
           <div className="ss-sg-actions-row">
-            <div className="ss-sg-segmented" role="group" aria-label="Forecast horizon">
+            <div className="ss-sg-segmented" role="group" aria-label="Prediction window">
               {[24, 72, 168].map((h) => (
                 <button
                   key={h}
@@ -655,7 +781,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                   onClick={() => handleHorizonChange(h)}
                   disabled={!selectedMeter || Boolean(busy)}
                 >
-                  {h === 168 ? '7d (168h)' : `${h}h`}
+                  {h === 168 ? '7 days' : h === 72 ? '3 days' : '24 hrs'}
                 </button>
               ))}
             </div>
@@ -663,19 +789,19 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
             {canManage && selectedMeter && (
               <>
                 <select
-                  aria-label="Simulation fault profile"
+                  aria-label="Sample issue type"
                   className="ss-sg-mini-select"
                   value={anomalyProfile}
                   onChange={(e) => setAnomalyProfile(e.target.value)}
                 >
-                  <option value="mixed">Sim: Mixed Faults</option>
-                  <option value="hvac_surge">Sim: HVAC Surge</option>
-                  <option value="phantom_load">Sim: Phantom Load</option>
-                  <option value="voltage_sag">Sim: Voltage Sag</option>
-                  <option value="sensor_drop">Sim: 0 kW Dropout</option>
+                  <option value="mixed">Sample: Mix of Issues</option>
+                  <option value="hvac_surge">Sample: AC Power Spike</option>
+                  <option value="phantom_load">Sample: Overnight Waste</option>
+                  <option value="voltage_sag">Sample: Low Voltage Drop</option>
+                  <option value="sensor_drop">Sample: 0 kW Offline</option>
                 </select>
                 <button type="button" className="ss-btn-subtle" onClick={handleSimulate} disabled={Boolean(busy)}>
-                  <Waves size={14} /> {busy === 'simulate' ? 'Streaming…' : 'Simulate 14d'}
+                  <Waves size={14} /> {busy === 'simulate' ? 'Loading…' : 'Load 14-Day Sample'}
                 </button>
                 <input
                   ref={csvInputRef}
@@ -698,7 +824,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                   onClick={handleTrainModels}
                   disabled={Boolean(busy)}
                 >
-                  <BrainCircuit size={14} /> {busy === 'train' ? 'Training ML…' : 'Train & Forecast'}
+                  <BrainCircuit size={14} /> {busy === 'train' ? 'Predicting…' : 'Predict & Scan'}
                 </button>
               </>
             )}
@@ -709,14 +835,13 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
         {!selectedMeter ? (
           <div className="ss-chart-empty" style={{ margin: '20px 0' }}>
             <div className="ss-empty-mark"><Gauge size={22} /></div>
-            <strong>No smart meters configured yet</strong>
+            <strong>No meters added yet</strong>
             <p style={{ margin: '6px 0 16px', color: '#798076', fontSize: '13px', maxWidth: '520px' }}>
-              Register a smart meter (Main Incomer, HVAC, Lighting, or Lab Bus) and simulate 14 days of telemetry
-              or upload a CSV to train XGBoost, MLP, and Isolation Forest models.
+              Add a meter (Main Building, AC, Lighting, or Lab) and load a 14-day sample or upload a CSV to predict upcoming electricity use and spot problems.
             </p>
             {canManage && (
               <button type="button" className="ss-button ss-button-primary" onClick={() => setMeterModal(true)}>
-                <Plus size={14} /> Register First Smart Meter
+                <Plus size={14} /> Add First Meter
               </button>
             )}
           </div>
@@ -725,61 +850,84 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
             {/* KPI Strip */}
             <div className="ss-sg-kpi-grid">
               <div className="ss-sub-metric">
-                <small>Latest Meter Draw</small>
+                <small>Latest Power Draw</small>
                 <strong>
                   {latestActual ? `${latestActual.active_power_kw.toFixed(1)}` : '—'} <span>kW</span>
                 </strong>
                 <span>
                   {latestActual
-                    ? `${latestActual.voltage_v?.toFixed(0) || 230} V · PF ${latestActual.power_factor?.toFixed(2) || '0.95'}`
-                    : 'No telemetry yet'}
+                    ? `${latestActual.voltage_v?.toFixed(0) || 230} V · Efficiency ${Math.round((latestActual.power_factor || 0.95) * 100)}%`
+                    : 'No readings loaded yet'}
                 </span>
               </div>
               <div className="ss-sub-metric">
-                <small>Production STLF Model</small>
-                <strong>{prodModel ? prodModel.algorithm : 'Untrained'}</strong>
+                <small>Active Forecast Method</small>
+                <strong>{prodModel ? prodModel.algorithm : 'Not run yet'}</strong>
                 <span>
                   {prodModel && prodModel.mape_score != null
-                    ? `MAPE ${prodModel.mape_score.toFixed(2)}% · R² ${prodModel.r2_score?.toFixed(3)}`
-                    : 'Click Train & Forecast'}
+                    ? `Avg error ${prodModel.mape_score.toFixed(1)}% · Fit ${(prodModel.r2_score * 100)?.toFixed(0)}%`
+                    : 'Click Predict & Scan'}
                 </span>
               </div>
               <div className="ss-sub-metric">
-                <small>{horizonHours}h Forecasted Cost</small>
+                <small>Next {horizonHours === 168 ? '7-Day' : horizonHours === 72 ? '3-Day' : '24h'} Est. Bill</small>
                 <strong>
                   ₹{(forecastData?.total_projected_cost || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                 </strong>
                 <span>
-                  {(forecastData?.total_projected_kwh || 0).toLocaleString('en-IN', { maximumFractionDigits: 1 })} kWh ·
+                  {(forecastData?.total_projected_kwh || 0).toLocaleString('en-IN', { maximumFractionDigits: 1 })} units ·
                   Peak {tariffProj?.peak_share_pct ?? 0}%
                 </span>
               </div>
               <div className="ss-sub-metric">
-                <small>Hybrid Anomaly Alerts</small>
+                <small>Unusual Usage Alerts</small>
                 <strong style={{ color: openCount > 0 ? '#b54724' : '#386629' }}>
                   {openCount} <span>open</span>
                 </strong>
-                <span>{anomalies.length} total flagged (3σ + Isolation Forest)</span>
+                <span>{anomalies.length} total issues spotted</span>
               </div>
             </div>
+
+            {canManage && (
+              <div className="ss-sg-live-bar">
+                <div className="ss-sg-live-label">
+                  <span className="ss-sg-live-dot" />
+                  <span>Test Live Alerts — send a sample reading to <code>{selectedMeter.meter_code}</code> to watch how alerts react:</span>
+                </div>
+                <div className="ss-sg-live-actions">
+                  <button type="button" className="ss-sg-live-btn" onClick={() => handleSendLivePacket('normal')} disabled={Boolean(busy)}>
+                    + Normal Reading
+                  </button>
+                  <button type="button" className="ss-sg-live-btn is-fault" onClick={() => handleSendLivePacket('spike')} disabled={Boolean(busy)}>
+                    + Sudden Spike
+                  </button>
+                  <button type="button" className="ss-sg-live-btn is-fault" onClick={() => handleSendLivePacket('sag')} disabled={Boolean(busy)}>
+                    + Low Voltage (192V)
+                  </button>
+                  <button type="button" className="ss-sg-live-btn is-fault" onClick={() => handleSendLivePacket('drop')} disabled={Boolean(busy)}>
+                    + Meter Offline (0 kW)
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Interactive Zoomable Forecast vs Actual Chart */}
             <div className="ss-sg-chart-box">
               <div className="ss-sg-chart-head">
                 <div>
-                  <strong>Actual Telemetry vs. {horizonHours}h Load Forecast (95% Confidence Band)</strong>
-                  <small>Drag the bottom brush slider to zoom into specific hours or anomaly spikes.</small>
+                  <strong>Past Power Use vs. Next {horizonHours === 168 ? '7-Day' : horizonHours === 72 ? '3-Day' : '24-Hour'} Prediction</strong>
+                  <small>Drag the slider below the chart to zoom in on specific hours or red alert dots.</small>
                 </div>
                 <span className="ss-sg-tariff-pill">
-                  <Sparkles size={12} /> {organization?.tariffMode === 'time_of_use' ? 'Time-of-Use Slabs Active' : 'ToU Slab Pricing'}
+                  <Sparkles size={12} /> {organization?.tariffMode === 'time_of_use' ? 'Peak / Off-Peak Rates Active' : 'Time-of-Day Rates'}
                 </span>
               </div>
 
               {chartData.length === 0 ? (
                 <div className="ss-chart-empty" style={{ margin: '16px 0' }}>
-                  <strong>No telemetry points for {selectedMeter.meter_code}</strong>
+                  <strong>No readings yet for {selectedMeter.meter_code}</strong>
                   <span style={{ fontSize: '12px', color: '#798076' }}>
-                    Click &ldquo;Simulate 14d&rdquo; or &ldquo;Import CSV&rdquo; above to stream data and train forecasts.
+                    Click &ldquo;Load 14-Day Sample&rdquo; or &ldquo;Import CSV&rdquo; above to see the chart and forecast.
                   </span>
                 </div>
               ) : (
@@ -789,18 +937,12 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                       <CartesianGrid strokeDasharray="3 3" stroke="#e1e3d8" vertical={false} />
                       <XAxis dataKey="label" stroke="#798076" fontSize={10} minTickGap={24} tickLine={false} />
                       <YAxis stroke="#798076" fontSize={11} tickLine={false} unit=" kW" />
-                      <Tooltip
-                        contentStyle={{ background: '#fafaf5', borderColor: '#d7dccb', borderRadius: '8px', fontSize: '12px' }}
-                        formatter={(val, name) => {
-                          if (Array.isArray(val)) return [`${val[0]} – ${val[1]} kW`, '95% Confidence Band'];
-                          return [`${val} kW`, name];
-                        }}
-                      />
+                      <Tooltip content={<SmartGridTooltip />} />
                       <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '6px' }} />
                       <Area
                         type="monotone"
                         dataKey="ci_band"
-                        name="95% Confidence Band"
+                        name="Expected Range"
                         stroke="none"
                         fill="#accf65"
                         fillOpacity={0.28}
@@ -809,7 +951,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                       <Line
                         type="monotone"
                         dataKey="actual_kw"
-                        name="Actual Load (kW)"
+                        name="Actual Power (kW)"
                         stroke="#19362a"
                         strokeWidth={2.2}
                         dot={false}
@@ -818,7 +960,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                       <Line
                         type="monotone"
                         dataKey="predicted_kw"
-                        name="Forecasted Load (kW)"
+                        name="Predicted Power (kW)"
                         stroke="#5b8c2a"
                         strokeWidth={2.2}
                         strokeDasharray="5 4"
@@ -827,7 +969,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                       />
                       <Scatter
                         dataKey="anomaly_kw"
-                        name="Detected Anomaly"
+                        name="Unusual Spike / Issue"
                         fill="#d84a2a"
                       />
                       <Brush dataKey="label" height={24} stroke="#19362a" fill="#f3f5ec" />
@@ -844,21 +986,21 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                 className={'ss-tab-pill' + (activeTab === 'models' ? ' is-active' : '')}
                 onClick={() => setActiveTab('models')}
               >
-                <Cpu size={13} /> Model Evaluation &amp; Features
+                <Cpu size={13} /> Forecast Accuracy &amp; Details
               </button>
               <button
                 type="button"
                 className={'ss-tab-pill' + (activeTab === 'anomalies' ? ' is-active' : '')}
                 onClick={() => setActiveTab('anomalies')}
               >
-                <ShieldAlert size={13} /> Hybrid Anomalies ({anomalies.length})
+                <ShieldAlert size={13} /> Unusual Usage Alerts ({anomalies.length})
               </button>
               <button
                 type="button"
                 className={'ss-tab-pill' + (activeTab === 'tariffs' ? ' is-active' : '')}
                 onClick={() => setActiveTab('tariffs')}
               >
-                <Sliders size={13} /> ToU Tariffs &amp; Peak Shaving
+                <Sliders size={13} /> Time-of-Day Rates &amp; Saving Tips
               </button>
             </div>
 
@@ -867,23 +1009,23 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
               <div className="ss-sg-panel-stack">
                 <div className="ss-sg-subcard">
                   <div className="ss-sg-subhead">
-                    <h3>Model Registry &amp; Multi-Horizon Evaluation</h3>
-                    <small>Comparing Gradient Boosted (XGBoost), Neural MLP Sequence, and Ridge Linear Baseline</small>
+                    <h3>Forecast Methods Compared</h3>
+                    <small>SyncSpace tests 3 prediction methods automatically and selects the most accurate one (lowest error % wins).</small>
                   </div>
                   {(!forecastData?.models || forecastData.models.length === 0) ? (
-                    <p className="ss-sg-muted">No trained models yet. Simulate 14 days of telemetry and click &ldquo;Train &amp; Forecast&rdquo;.</p>
+                    <p className="ss-sg-muted">No forecasts run yet. Load 14-day sample readings and click &ldquo;Predict &amp; Scan&rdquo;.</p>
                   ) : (
                     <div className="ss-table-scroll">
                       <table className="ss-sg-table">
                         <thead>
                           <tr>
-                            <th>MODEL / ALGORITHM</th>
-                            <th>MAPE (%)</th>
-                            <th>RMSE (kW)</th>
-                            <th>R²</th>
-                            <th>1h MAPE</th>
-                            <th>24h MAPE</th>
-                            <th>SAMPLES</th>
+                            <th>METHOD</th>
+                            <th>AVG ERROR (%)</th>
+                            <th>TYPICAL DIFF (kW)</th>
+                            <th>FIT SCORE</th>
+                            <th>1h ERROR</th>
+                            <th>24h ERROR</th>
+                            <th>READINGS USED</th>
                             <th>STATUS</th>
                           </tr>
                         </thead>
@@ -896,19 +1038,19 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                               </td>
                               <td>{m.mape_score?.toFixed(2) ?? '—'}%</td>
                               <td>{m.rmse_score?.toFixed(2) ?? '—'}</td>
-                              <td>{m.r2_score?.toFixed(3) ?? '—'}</td>
+                              <td>{m.r2_score != null ? `${(m.r2_score * 100).toFixed(0)}%` : '—'}</td>
                               <td>{m.horizon_1h_mape?.toFixed(2) ?? '—'}%</td>
                               <td>{m.horizon_24h_mape?.toFixed(2) ?? '—'}%</td>
                               <td>{m.training_samples}</td>
                               <td>
                                 {m.is_production ? (
-                                  <span className="ss-sg-badge-prod"><CheckCircle2 size={12} /> Production</span>
+                                  <span className="ss-sg-badge-prod"><CheckCircle2 size={12} /> Active</span>
                                 ) : canManage ? (
                                   <button type="button" className="ss-sg-link-btn" onClick={() => handlePromoteModel(m.id)}>
-                                    Promote
+                                    Use This
                                   </button>
                                 ) : (
-                                  <span className="ss-sg-muted">Candidate</span>
+                                  <span className="ss-sg-muted">Backup</span>
                                 )}
                               </td>
                             </tr>
@@ -921,11 +1063,11 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
 
                 <div className="ss-sg-subcard">
                   <div className="ss-sg-subhead">
-                    <h3>Feature Engineering Pipeline</h3>
+                    <h3>How Recent Readings Are Prepared</h3>
                     <small>
                       {featureSummary
-                        ? `${featureSummary.total_raw_points} raw → ${featureSummary.hourly_points} UTC hourly points (${featureSummary.interpolated_points} linearly interpolated)`
-                        : 'Cyclical sin/cos encodings, lags (t-1h, t-24h, t-168h), rolling stats, and cooling degree proxy'}
+                        ? `${featureSummary.total_raw_points} raw readings cleaned into ${featureSummary.hourly_points} hourly points (${featureSummary.interpolated_points} gaps filled)`
+                        : 'Uses time of day, yesterday’s load, last week’s load, and outside temperature to make predictions'}
                     </small>
                   </div>
                   {featureSummary?.samples?.length ? (
@@ -933,14 +1075,13 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                       <table className="ss-sg-table">
                         <thead>
                           <tr>
-                            <th>HOUR (UTC)</th>
-                            <th>LOAD (kW)</th>
-                            <th>sin/cos (h)</th>
-                            <th>lag_1h</th>
-                            <th>lag_24h</th>
-                            <th>lag_168h</th>
-                            <th>roll_24h</th>
-                            <th>TEMP / CDD</th>
+                            <th>TIME</th>
+                            <th>POWER (kW)</th>
+                            <th>1h AGO</th>
+                            <th>YESTERDAY</th>
+                            <th>LAST WEEK</th>
+                            <th>24h AVG</th>
+                            <th>OUTSIDE TEMP</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -948,19 +1089,18 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                             <tr key={row.timestamp}>
                               <td><code>{row.timestamp}</code></td>
                               <td><strong>{row.active_power_kw}</strong></td>
-                              <td>{row.hour_sin} / {row.hour_cos}</td>
-                              <td>{row.lag_1h}</td>
-                              <td>{row.lag_24h}</td>
-                              <td>{row.lag_168h}</td>
-                              <td>{row.roll_mean_24h}</td>
-                              <td>{row.ambient_temp_c}°C / {row.cooling_degree_c}</td>
+                              <td>{row.lag_1h} kW</td>
+                              <td>{row.lag_24h} kW</td>
+                              <td>{row.lag_168h} kW</td>
+                              <td>{row.roll_mean_24h} kW</td>
+                              <td>{row.ambient_temp_c}°C</td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
                     </div>
                   ) : (
-                    <p className="ss-sg-muted">Ingest telemetry to inspect engineered features.</p>
+                    <p className="ss-sg-muted">Load meter readings to see the hourly summary.</p>
                   )}
                 </div>
               </div>
@@ -972,8 +1112,8 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                 <div className="ss-sg-subcard">
                   <div className="ss-sg-subhead" style={{ flexWrap: 'wrap', gap: '10px' }}>
                     <div>
-                      <h3>Hybrid Anomaly Triage Workflow</h3>
-                      <small>Combines forecast residuals (|y - ŷ| &gt; 3σ) with multivariate Isolation Forest scoring.</small>
+                      <h3>Unusual Usage Alerts</h3>
+                      <small>Automatically flags sudden power jumps, overnight waste, low voltage, or meter dropouts.</small>
                     </div>
                     <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                       {['all', 'open', 'acknowledged', 'resolved'].map((st) => (
@@ -983,45 +1123,44 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                           className={'ss-tab-pill' + (anomalyFilter === st ? ' is-active' : '')}
                           onClick={() => setAnomalyFilter(st)}
                         >
-                          {st.toUpperCase()}
+                          {st === 'acknowledged' ? 'SEEN' : st.toUpperCase()}
                         </button>
                       ))}
                       {canManage && (
                         <button type="button" className="ss-btn-subtle" onClick={handleScanAnomalies} disabled={Boolean(busy)}>
-                          <RefreshCw size={13} /> Rescan
+                          <RefreshCw size={13} /> Re-check
                         </button>
                       )}
                       <button type="button" className="ss-btn-subtle" onClick={handleRunBenchmark} disabled={Boolean(busy)}>
-                        <Activity size={13} /> Run F1 Benchmark
+                        <Activity size={13} /> Test Alert Accuracy
                       </button>
                     </div>
                   </div>
 
                   {benchmark && (
                     <div className="ss-sg-benchmark-bar">
-                      <div><small>SYNTHETIC ANOMALY BENCHMARK ({benchmark.test_window_hours}h test split)</small></div>
+                      <div><small>ALERT ACCURACY CHECK ({benchmark.test_window_hours}h test)</small></div>
                       <div className="ss-sg-bench-metrics">
-                        <span>Precision: <strong>{(benchmark.precision * 100).toFixed(1)}%</strong></span>
-                        <span>Recall: <strong>{(benchmark.recall * 100).toFixed(1)}%</strong></span>
-                        <span>F1-Score: <strong>{(benchmark.f1_score * 100).toFixed(1)}%</strong></span>
-                        <span>Avg Latency: <strong>{benchmark.avg_detection_latency_minutes} min</strong></span>
-                        <span>TP/FP/FN: <strong>{benchmark.true_positives}/{benchmark.false_positives}/{benchmark.false_negatives}</strong></span>
+                        <span>Correct Alerts: <strong>{(benchmark.precision * 100).toFixed(1)}%</strong></span>
+                        <span>Issues Caught: <strong>{(benchmark.recall * 100).toFixed(1)}%</strong></span>
+                        <span>Overall Score: <strong>{(benchmark.f1_score * 100).toFixed(1)}%</strong></span>
+                        <span>Speed: <strong>{benchmark.avg_detection_latency_minutes} min</strong></span>
                       </div>
                     </div>
                   )}
 
                   {visibleAnomalies.length === 0 ? (
-                    <p className="ss-sg-muted">No anomaly alerts matching &ldquo;{anomalyFilter}&rdquo;.</p>
+                    <p className="ss-sg-muted">No alerts under &ldquo;{anomalyFilter}&rdquo;.</p>
                   ) : (
                     <div className="ss-table-scroll">
                       <table className="ss-sg-table">
                         <thead>
                           <tr>
-                            <th>DETECTED AT</th>
-                            <th>TYPE</th>
-                            <th>SEVERITY</th>
+                            <th>WHEN</th>
+                            <th>ISSUE</th>
+                            <th>URGENCY</th>
                             <th>ACTUAL vs EXPECTED</th>
-                            <th>SCORE</th>
+                            <th>CONFIDENCE</th>
                             <th>STATUS</th>
                             <th>ACTION</th>
                           </tr>
@@ -1032,7 +1171,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                             return (
                               <tr key={a.id}>
                                 <td>{new Date(a.detected_at).toLocaleString('en-IN', { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</td>
-                                <td><code>{a.anomaly_type}</code><small>{a.detection_method}</small></td>
+                                <td><code>{a.anomaly_type.replaceAll('_', ' ')}</code><small>{a.detection_method}</small></td>
                                 <td>
                                   <span style={{
                                     padding: '2px 8px',
@@ -1048,11 +1187,11 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                                 </td>
                                 <td>
                                   <strong>{a.actual_kw.toFixed(1)} kW</strong>
-                                  <small>Expected {a.expected_kw.toFixed(1)} kW (Δ {a.residual_kw >= 0 ? '+' : ''}{a.residual_kw.toFixed(1)})</small>
+                                  <small>Expected {a.expected_kw.toFixed(1)} kW ({a.residual_kw >= 0 ? '+' : ''}{a.residual_kw.toFixed(1)})</small>
                                 </td>
                                 <td>{(a.anomaly_score * 100).toFixed(0)}%</td>
                                 <td>
-                                  <strong>{a.status}</strong>
+                                  <strong>{a.status === 'acknowledged' ? 'seen' : a.status}</strong>
                                   {a.resolution_note && <small>{a.resolution_note}</small>}
                                 </td>
                                 <td>
@@ -1062,9 +1201,9 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                                         <button
                                           type="button"
                                           className="ss-sg-link-btn"
-                                          onClick={() => handleResolveAnomaly(a.id, 'acknowledged', 'Investigating field alert')}
+                                          onClick={() => handleResolveAnomaly(a.id, 'acknowledged', 'Investigating alert')}
                                         >
-                                          Ack
+                                          Mark Seen
                                         </button>
                                       )}
                                       <button
@@ -1075,7 +1214,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                                           setResolutionNote(a.resolution_note || '');
                                         }}
                                       >
-                                        Resolve
+                                        Fix / Close
                                       </button>
                                     </div>
                                   ) : (
@@ -1099,15 +1238,15 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                 <div className="ss-sg-subcard">
                   <div className="ss-sg-subhead">
                     <div>
-                      <h3>Time-of-Use (ToU) Tariff Slabs &amp; Cost Breakdown</h3>
+                      <h3>Electricity Rates by Time of Day</h3>
                       <small>
-                        Projected Daily Bill: <strong>₹{(tariffProj?.projected_daily_cost_inr || 0).toLocaleString('en-IN')}</strong> ·
+                        Estimated Daily Cost: <strong>₹{(tariffProj?.projected_daily_cost_inr || 0).toLocaleString('en-IN')}</strong> ·
                         Monthly Est: <strong>₹{(tariffProj?.projected_monthly_cost_inr || 0).toLocaleString('en-IN')}</strong>
                       </small>
                     </div>
                     {canManage && (
                       <button type="button" className="ss-btn-subtle" onClick={() => setSlabModal(true)}>
-                        <Plus size={13} /> Add Slab
+                        <Plus size={13} /> Add Time Rate
                       </button>
                     )}
                   </div>
@@ -1117,25 +1256,25 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                       <table className="ss-sg-table">
                         <thead>
                           <tr>
-                            <th>SLAB</th>
+                            <th>TIME WINDOW</th>
                             <th>HOURS</th>
-                            <th>RATE (₹/kWh)</th>
+                            <th>RATE (₹/unit)</th>
                             <th>24h ACTUAL</th>
-                            <th>24h FORECAST</th>
-                            <th>PROJECTED COST</th>
+                            <th>24h PREDICTED</th>
+                            <th>EST. COST</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {tariffProj.slab_breakdown.map((s) => (
-                            <tr key={s.slab_name}>
+                          {tariffProj.slab_breakdown.map((s, idx) => (
+                            <tr key={`${s.slab_name}-${s.hours_range}-${idx}`}>
                               <td>
                                 <strong>{s.slab_name}</strong>
-                                {s.is_peak && <small style={{ color: '#b54724' }}>Peak Tariff Window</small>}
+                                {s.is_peak && <small style={{ color: '#b54724' }}>High-Cost Peak Hours</small>}
                               </td>
                               <td>{s.hours_range}</td>
                               <td>₹{s.rate_per_kwh.toFixed(2)}</td>
-                              <td>{s.actual_kwh.toFixed(1)} kWh (₹{s.actual_cost.toLocaleString('en-IN')})</td>
-                              <td>{s.forecast_kwh.toFixed(1)} kWh</td>
+                              <td>{s.actual_kwh.toFixed(1)} units (₹{s.actual_cost.toLocaleString('en-IN')})</td>
+                              <td>{s.forecast_kwh.toFixed(1)} units</td>
                               <td><strong>₹{s.forecast_cost.toLocaleString('en-IN')}</strong></td>
                             </tr>
                           ))}
@@ -1143,7 +1282,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                       </table>
                     </div>
                   ) : (
-                    <p className="ss-sg-muted">No slab breakdown available yet.</p>
+                    <p className="ss-sg-muted">No time-of-day rates set up yet.</p>
                   )}
 
                   {canManage && tariffProj?.slabs?.length > 0 && !isDemo && (
@@ -1163,8 +1302,8 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                 {tariffProj?.recommendations?.length > 0 && (
                   <div className="ss-sg-subcard">
                     <div className="ss-sg-subhead">
-                      <h3>Peak-Shaving &amp; Load-Shifting Recommendations</h3>
-                      <small>Actionable windows to reduce peak demand penalties</small>
+                      <h3>Ways to Lower Peak-Hour Costs</h3>
+                      <small>Move heavy appliance usage out of expensive evening hours to save money</small>
                     </div>
                     <div style={{ display: 'grid', gap: '10px' }}>
                       {tariffProj.recommendations.map((rec, idx) => (
@@ -1191,72 +1330,78 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
       {/* Register Smart Meter Modal */}
       {meterModal && (
         <div className="ss-modal-backdrop" onClick={() => setMeterModal(false)}>
-          <div className="ss-modal" onClick={(e) => e.stopPropagation()}>
+          <div className="ss-modal" role="dialog" aria-modal="true" aria-label="Add Smart Meter" onClick={(e) => e.stopPropagation()}>
             <div className="ss-modal-head">
-              <h3>Register Smart Meter</h3>
+              <h3>Add a Meter</h3>
               <button type="button" className="ss-modal-close" onClick={() => setMeterModal(false)}>✕</button>
             </div>
-            <form onSubmit={handleCreateMeter} className="ss-form-grid">
-              <label className="ss-form-field">
-                <span>METER CODE</span>
-                <input
-                  required
-                  placeholder="MTR-MAIN-01"
-                  value={meterDraft.meter_code}
-                  onChange={(e) => setMeterDraft({ ...meterDraft, meter_code: e.target.value })}
-                />
-              </label>
-              <label className="ss-form-field">
-                <span>ZONE NAME</span>
-                <input
-                  required
-                  placeholder="Engineering Labs"
-                  value={meterDraft.zone_name}
-                  onChange={(e) => setMeterDraft({ ...meterDraft, zone_name: e.target.value })}
-                />
-              </label>
-              <label className="ss-form-field">
-                <span>METER TYPE</span>
-                <select
-                  value={meterDraft.meter_type}
-                  onChange={(e) => setMeterDraft({ ...meterDraft, meter_type: e.target.value })}
-                >
-                  {METER_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-                </select>
-              </label>
-              <label className="ss-form-field">
-                <span>RATED CAPACITY (kW)</span>
-                <input
-                  type="number"
-                  min="1"
-                  step="0.5"
-                  required
-                  value={meterDraft.rated_capacity_kw}
-                  onChange={(e) => setMeterDraft({ ...meterDraft, rated_capacity_kw: e.target.value })}
-                />
-              </label>
-              <label className="ss-form-field">
-                <span>LOCATION TAG</span>
-                <input
-                  placeholder="Innovation Block · Feeder A"
-                  value={meterDraft.location_tag}
-                  onChange={(e) => setMeterDraft({ ...meterDraft, location_tag: e.target.value })}
-                />
-              </label>
-              <label className="ss-form-field">
-                <span>LINKED FACILITY ZONE (OPTIONAL)</span>
-                <select
-                  value={meterDraft.room_id}
-                  onChange={(e) => setMeterDraft({ ...meterDraft, room_id: e.target.value })}
-                >
-                  <option value="">Portfolio / Independent Meter</option>
-                  {rooms.map((r) => <option key={r.id} value={r.id}>{r.name} · {r.block}</option>)}
-                </select>
-              </label>
+            <form onSubmit={handleCreateMeter} className="ss-modal-form">
+              <div className="ss-modal-form-row">
+                <label className="ss-form-field">
+                  <span>METER ID / CODE</span>
+                  <input
+                    required
+                    placeholder="MTR-MAIN-01"
+                    value={meterDraft.meter_code}
+                    onChange={(e) => setMeterDraft({ ...meterDraft, meter_code: e.target.value })}
+                  />
+                </label>
+                <label className="ss-form-field">
+                  <span>AREA / ROOM NAME</span>
+                  <input
+                    required
+                    placeholder="Main Building or Lab"
+                    value={meterDraft.zone_name}
+                    onChange={(e) => setMeterDraft({ ...meterDraft, zone_name: e.target.value })}
+                  />
+                </label>
+              </div>
+              <div className="ss-modal-form-row">
+                <label className="ss-form-field">
+                  <span>WHAT DOES IT MEASURE?</span>
+                  <select
+                    value={meterDraft.meter_type}
+                    onChange={(e) => setMeterDraft({ ...meterDraft, meter_type: e.target.value })}
+                  >
+                    {METER_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+                  </select>
+                </label>
+                <label className="ss-form-field">
+                  <span>MAX CAPACITY (kW)</span>
+                  <input
+                    type="number"
+                    min="1"
+                    step="0.5"
+                    required
+                    value={meterDraft.rated_capacity_kw}
+                    onChange={(e) => setMeterDraft({ ...meterDraft, rated_capacity_kw: e.target.value })}
+                  />
+                </label>
+              </div>
+              <div className="ss-modal-form-row">
+                <label className="ss-form-field">
+                  <span>LOCATION NOTE</span>
+                  <input
+                    placeholder="Ground Floor Panel"
+                    value={meterDraft.location_tag}
+                    onChange={(e) => setMeterDraft({ ...meterDraft, location_tag: e.target.value })}
+                  />
+                </label>
+                <label className="ss-form-field">
+                  <span>LINK TO A ROOM (OPTIONAL)</span>
+                  <select
+                    value={meterDraft.room_id}
+                    onChange={(e) => setMeterDraft({ ...meterDraft, room_id: e.target.value })}
+                  >
+                    <option value="">Whole Building / Standalone</option>
+                    {rooms.map((r) => <option key={r.id} value={r.id}>{r.name} · {r.block}</option>)}
+                  </select>
+                </label>
+              </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
                 <button type="button" className="ss-btn-subtle" onClick={() => setMeterModal(false)}>Cancel</button>
-                <button type="submit" className="ss-button ss-button-primary" disabled={busy === 'create-meter'}>
-                  Save Smart Meter
+                <button type="submit" className="ss-btn-primary" disabled={busy === 'create-meter'}>
+                  Save Meter
                 </button>
               </div>
             </form>
@@ -1267,9 +1412,9 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
       {/* Resolve Anomaly Modal */}
       {resolveTarget && (
         <div className="ss-modal-backdrop" onClick={() => setResolveTarget(null)}>
-          <div className="ss-modal" onClick={(e) => e.stopPropagation()}>
+          <div className="ss-modal" role="dialog" aria-modal="true" aria-label="Close Alert" onClick={(e) => e.stopPropagation()}>
             <div className="ss-modal-head">
-              <h3>Resolve Anomaly Alert</h3>
+              <h3>Close Usage Alert</h3>
               <button type="button" className="ss-modal-close" onClick={() => setResolveTarget(null)}>✕</button>
             </div>
             <form
@@ -1277,25 +1422,25 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                 e.preventDefault();
                 void handleResolveAnomaly(resolveTarget.id, 'resolved', resolutionNote);
               }}
-              className="ss-form-grid"
+              className="ss-modal-form"
             >
-              <p style={{ fontSize: '13px', color: '#566055', margin: '0 0 8px' }}>
-                Alert: <strong>{resolveTarget.anomaly_type}</strong> ({resolveTarget.severity}) · Actual {resolveTarget.actual_kw} kW vs Expected {resolveTarget.expected_kw} kW.
+              <p style={{ fontSize: '13px', color: '#566055', margin: '0' }}>
+                Alert: <strong>{resolveTarget.anomaly_type.replaceAll('_', ' ')}</strong> ({resolveTarget.severity}) · Actual {resolveTarget.actual_kw} kW vs Expected {resolveTarget.expected_kw} kW.
               </p>
               <label className="ss-form-field">
-                <span>RESOLUTION NOTE</span>
+                <span>WHAT DID YOU DO TO FIX IT?</span>
                 <textarea
                   rows={3}
                   required
-                  placeholder="e.g., Reset HVAC VFD drive and verified nighttime timer schedule."
+                  placeholder="e.g., Turned off AC left running overnight and set timer."
                   value={resolutionNote}
                   onChange={(e) => setResolutionNote(e.target.value)}
                 />
               </label>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
                 <button type="button" className="ss-btn-subtle" onClick={() => setResolveTarget(null)}>Cancel</button>
-                <button type="submit" className="ss-button ss-button-primary" disabled={busy === 'resolve'}>
-                  Mark Resolved
+                <button type="submit" className="ss-btn-primary" disabled={busy === 'resolve'}>
+                  Mark Fixed
                 </button>
               </div>
             </form>
@@ -1306,22 +1451,22 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
       {/* Add ToU Tariff Slab Modal */}
       {slabModal && (
         <div className="ss-modal-backdrop" onClick={() => setSlabModal(false)}>
-          <div className="ss-modal" onClick={(e) => e.stopPropagation()}>
+          <div className="ss-modal" role="dialog" aria-modal="true" aria-label="Add Time-of-Day Rate" onClick={(e) => e.stopPropagation()}>
             <div className="ss-modal-head">
-              <h3>Add Time-of-Use Tariff Slab</h3>
+              <h3>Add Time-of-Day Electricity Rate</h3>
               <button type="button" className="ss-modal-close" onClick={() => setSlabModal(false)}>✕</button>
             </div>
-            <form onSubmit={handleCreateSlab} className="ss-form-grid">
+            <form onSubmit={handleCreateSlab} className="ss-modal-form">
               <label className="ss-form-field">
-                <span>SLAB NAME</span>
+                <span>TIME WINDOW NAME</span>
                 <input
                   required
-                  placeholder="Peak Evening"
+                  placeholder="Evening Peak"
                   value={slabDraft.slab_name}
                   onChange={(e) => setSlabDraft({ ...slabDraft, slab_name: e.target.value })}
                 />
               </label>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+              <div className="ss-modal-form-row">
                 <label className="ss-form-field">
                   <span>START HOUR (0–23)</span>
                   <input
@@ -1346,7 +1491,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                 </label>
               </div>
               <label className="ss-form-field">
-                <span>RATE (₹/kWh)</span>
+                <span>PRICE PER UNIT (₹/kWh)</span>
                 <input
                   type="number"
                   min="0"
@@ -1362,12 +1507,12 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                   checked={slabDraft.is_peak}
                   onChange={(e) => setSlabDraft({ ...slabDraft, is_peak: e.target.checked })}
                 />
-                Mark as Peak Tariff Surge window
+                This is an expensive Peak-Hour window
               </label>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
                 <button type="button" className="ss-btn-subtle" onClick={() => setSlabModal(false)}>Cancel</button>
-                <button type="submit" className="ss-button ss-button-primary" disabled={busy === 'slab'}>
-                  Save Tariff Slab
+                <button type="submit" className="ss-btn-primary" disabled={busy === 'slab'}>
+                  Save Rate
                 </button>
               </div>
             </form>

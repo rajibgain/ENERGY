@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildScheduleProfile,
   calculateWorkspaceDashboard,
   resolveEffectiveTariffRate,
   roomEstimate,
@@ -63,4 +64,21 @@ test('calculateWorkspaceDashboard aggregates portfolio totals', () => {
   assert.equal(dash.campus_financial_loss_inr, 32);
   assert.equal(dash.campus_carbon_footprint_kg, 3.28);
   assert.equal(dash.campus_efficiency_score, 50);
+});
+
+test('buildScheduleProfile renders overnight schedules across midnight boundary', () => {
+  const rooms = [
+    {
+      appliances: [{ name: 'Server AC', power_watts: 2000, load_factor: 1.0, standby_watts: 0 }],
+      schedules: [{ day_of_week: 'Monday', start_time: '22:00', end_time: '06:00' }],
+    },
+  ];
+  const monday = buildScheduleProfile(rooms, 'today', 'Monday');
+  const tuesday = buildScheduleProfile(rooms, 'today', 'Tuesday');
+  assert.equal(monday.hasSchedules, true);
+  assert.equal(monday.points[22].load, 2);
+  assert.equal(monday.points[23].load, 2);
+  assert.equal(tuesday.points[0].load, 2);
+  assert.equal(tuesday.points[5].load, 2);
+  assert.equal(tuesday.points[6].load, 0);
 });
