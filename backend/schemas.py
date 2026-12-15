@@ -77,6 +77,11 @@ class OrganizationUpdate(BaseModel):
     bbps_partner: Optional[str] = Field(default=None, min_length=2, max_length=80)
     payment_portal_url: Optional[str] = Field(default=None, max_length=500)
 
+    @field_validator("name", "organization_type", "state", "bbps_partner")
+    @classmethod
+    def org_update_text_not_blank(cls, value, info):
+        return _strip_non_empty(value, info.field_name.replace("_", " ").title(), min_length=2)
+
     @field_validator("payment_portal_url")
     @classmethod
     def provider_url_requires_https(cls, value):

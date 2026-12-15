@@ -89,8 +89,12 @@ New organizations start with **no sample locations, zones, schedules, or fabrica
 │   │   ├── auth.py                 Signup, login, password reset, team, org settings
 │   │   ├── sync.py                 Sites, zones, schedules, CSV import, meter data
 │   │   ├── analytics.py            Tasks, bill trends, forecasting, ECBC benchmarking, alerts
-│   │   └── advisor.py              Optional AI advisor endpoint
-│   ├── tests/                      Automated pytest test suite (25 tests, 0 warnings)
+│   │   ├── advisor.py              Optional AI advisor endpoint
+│   │   └── smart_grid.py           Smart meters, telemetry, ML forecasting, anomalies, ToU, reports
+│   ├── ml_engine.py                Feature engineering, Ridge/XGBoost/MLP STLF, Isolation Forest
+│   ├── report_generator.py         ReportLab PDF & formula-safe CSV audit exports
+│   ├── telemetry_simulator.py      Optional Python REST telemetry packet simulator
+│   ├── tests/                      Automated pytest test suite (48 tests across 12 modules)
 │   │   ├── conftest.py             Test fixtures, in-memory test database, auth headers
 │   │   ├── test_energy_calculations.py Standard & edge-case energy calculation tests
 │   │   ├── test_api_endpoints.py   Templates, schedule deduplication, meter CSV tests
@@ -118,6 +122,8 @@ New organizations start with **no sample locations, zones, schedules, or fabrica
         │   ├── TaskManager.jsx     Audit task register & before/after savings
         │   ├── BillAnalyticsView.jsx Monthly bill trends, anomalies & forecast
         │   ├── ZoneBenchmarkingModal.jsx ECBC 2017 & BEE regulatory benchmarks
+        │   ├── SmartGridLab.jsx    Smart meters, STLF forecasts, anomaly alerts & ToU slabs
+        │   ├── OnboardingTutorial.jsx Interactive 8-step tour, checklist & glossary
         │   └── ...                 Workspace, maps, and scenario tools
         ├── data/                   Provider directory and demo-only records
         ├── services/api.js         HTTP client and API functions
@@ -488,7 +494,7 @@ The system instructions direct the model to distinguish estimates from meter rea
 
 1. Create an OpenAI API key in the OpenAI Platform.
 2. Add it to `backend/.env` or your API host environment as `OPENAI_API_KEY`.
-3. Optionally set `OPENAI_MODEL`; the current default is `gpt-6-luna`.
+3. Optionally set `OPENAI_MODEL`; the current default is `gpt-4o-mini`.
 4. Restart the API service.
 5. Sign into a non-demo workspace whose API connection is online and open **Ask AI**.
 
@@ -627,7 +633,7 @@ From `backend/`:
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-The comprehensive automated test suite includes **25 tests across 8 test suites**, running with **0 warnings** on Python 3.14 (fully timezone-aware UTC timestamps, zero deprecated `datetime.utcnow()` references):
+The comprehensive automated test suite includes **48 tests across 12 test suites**, running in an isolated in-memory SQLite environment on Python 3.14 (using timezone-aware UTC timestamps):
 
 1. **Exact standard energy calculation (`test_energy_calculations.py`):**
    $$\text{4.5 kW connected load} \times \text{2 idle hours} = \text{9.0 kWh}$$
@@ -648,7 +654,7 @@ The comprehensive automated test suite includes **25 tests across 8 test suites*
 14. **Production Redis enforcement (`test_redis_ratelimit_and_forecast_edge_cases.py`):** Ensures production mode refuses in-memory fallback and raises 503 if Redis is unreachable.
 15. **Sliding-window rate limiter:** Accurate burst and replenishment throttling in development mode.
 16. **Predictive forecasting edge cases:** Clean handling of 0 bills (None), 1 bill (fallback single-point forecast), and multi-bill linear regression ($R^2 > 0.8$).
-17. **Alembic migration compatibility (`test_migrations_compatibility.py`):** Head revision `5d7c26b5329f` verification and table/constraint schema inspection.
+17. **Alembic migration compatibility (`test_migrations_compatibility.py`):** Head revision `c3a9f1d2e8b4` verification and table/constraint schema inspection.
 18. **Actionable task & audit register (`test_tasks_and_analytics.py`):** Full lifecycle from OPEN to COMPLETED, verifying before/after meter readings and calculated savings.
 19. **Bill anomaly detection:** Statistical flagging for electricity bills >20% above the 3-month rolling average.
 20. **Next-month consumption & cost forecasting:** Multi-month linear regression projection.
@@ -692,7 +698,7 @@ GitHub Pages alone can show the demo but cannot provide saved account data. The 
 
 ### Current product boundaries
 
-- **Hardware boundary:** No live IoT hardware streaming (e.g. no microcontrollers, Arduino, ESP32, or raw socket listeners). All real-world measured data comparison is strictly handled via structured CSV interval imports.
+- **Hardware boundary:** No physical IoT hardware is required to run SyncSpace. Historical interval comparisons work via structured CSV uploads, while the Smart Meters & Alerts module (`smart_grid.py`) optionally supports REST JSON telemetry streaming (`POST /api/v1/telemetry/ingest`), synthetic telemetry simulation, and CSV upload.
 - **Billing payments boundary:** No automated payment gateway execution or live BBPS money movement; payments occur on authorized provider portals and are reconciled with external transaction references.
 - **AI integration:** Chat requires an external OpenAI API key and active network connectivity.
 - **What-if & solar:** What-if models simulate scenario assumptions on stored schedules; rooftop solar provides screening-level feasibility estimates and requires formal on-site structural/electrical design for execution.
@@ -723,7 +729,7 @@ The UI badges each benchmark accordingly, ensuring energy managers understand wh
 
 ### Completed enhancements (Phases 2, 3, 4, and Critical Engineering Audit)
 
-1. **Alembic Database Migrations:** Versioned, idempotent migrations replacing startup schema patches; full SQLite batch and PostgreSQL support (head revision `5d7c26b5329f`).
+1. **Alembic Database Migrations:** Versioned, idempotent migrations replacing startup schema patches; full SQLite batch and PostgreSQL support (head revision `c3a9f1d2e8b4`).
 2. **Pre-Populated Appliance Library:** 16 standard Indian commercial appliances with rated power, typical load factors, and standby profiles.
 3. **Database Constraints & Interval Overlap Detection:** Unique database constraint `(room_id, day_of_week, start_time, end_time)` coupled with minute-by-minute interval collision detection supporting single-day, weekday, everyday, and overnight schedules (rejecting overlaps with HTTP 409).
 4. **Historical Meter CSV Upload & Recharts Analytics:** Interval CSV validation and dual-series Modeled vs. Measured variance tracking.
@@ -734,7 +740,7 @@ The UI badges each benchmark accordingly, ensuring energy managers understand wh
 9. **SMTP Email Workflows:** Transactional email triggers for team invites, password resets (HMAC-SHA256 timestamped tokens), bill due notifications, and energy gap anomaly alerts.
 10. **Redis-Backed Rate Limiting:** Sliding-window rate limiter on auth and AI endpoints; **mandatory in production** (`APP_ENV=production`), with in-memory fallback strictly for dev/test.
 11. **Frontend Code Splitting & Performance:** Optimized Vite bundle with Rollup `manualChunks` and `React.lazy` modal loading (monolithic 809 kB bundle eliminated, max chunk 381 kB, <1.0s build).
-12. **Zero-Warning Pytest Suite:** 25 passing automated tests with 0 warnings covering all calculations, multi-tenant isolation, RBAC, migrations, and edge cases.
+12. **Pytest + Frontend Test Suite:** 48 passing backend automated tests plus 6 frontend unit tests (`npm test`) covering calculations, multi-tenant isolation, RBAC, migrations, security hardening, Smart Grid ML, and edge cases.
 
 ## 20. Glossary
 

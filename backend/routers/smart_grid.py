@@ -163,6 +163,7 @@ def _sync_anomalies_for_meter(
     db: Session,
     org_id: int,
     meter: models.SmartMeter,
+    live_rows: list[dict] | None = None,
 ) -> int:
     readings = (
         db.query(models.TelemetryReading)
@@ -173,7 +174,7 @@ def _sync_anomalies_for_meter(
         .order_by(models.TelemetryReading.recorded_at.asc())
         .all()
     )
-    if not readings:
+    if not readings and not live_rows:
         return 0
 
     prod_model = (
@@ -198,16 +199,51 @@ def _sync_anomalies_for_meter(
         .first()
     )
 
-    detected = ml_engine.detect_hybrid_anomalies(
-        readings=readings,
-        rated_capacity_kw=meter.rated_capacity_kw,
-        model_artifact_path=prod_model.artifact_path if prod_model else None,
-        iso_artifact_path=iso_model.artifact_path if iso_model else None,
-        residual_std=prod_model.residual_std if prod_model else None,
-    )
+    iso_path = iso_model.artifact_path if iso_model else None
+    res_std = prod_model.residual_std if prod_model else None
 
-    existing_ts = {
-        a.detected_at
+    if live_rows is not None:
+        detected = ml_engine.detect_realtime_packet_anomalies(
+            packets=live_rows,
+            history_readings=readings,
+            rated_capacity_kw=meter.rated_capacity_kw,
+            iso_artifact_path=iso_path,
+            residual_std=res_std,
+        )
+    else:
+        batch_readings = [r for r in readings if getattr(r, "source", "") != "rest_stream"]
+        stream_readings = [r for r in readings if getattr(r, "source", "") == "rest_stream"]
+        detected = []
+        if batch_readings:
+            detected.extend(ml_engine.detect_hybrid_anomalies(
+                readings=batch_readings,
+                rated_capacity_kw=meter.rated_capacity_kw,
+                model_artifact_path=prod_model.artifact_path if prod_model else None,
+                iso_artifact_path=iso_path,
+                residual_std=res_std,
+            ))
+        if stream_readings:
+            stream_packets = [
+                {
+                    "recorded_at": ml_engine._utc_naive(r.recorded_at),
+                    "active_power_kw": float(r.active_power_kw),
+                    "voltage_v": float(r.voltage_v if r.voltage_v is not None else 230.0),
+                    "current_a": float(r.current_a if r.current_a is not None else 0.0),
+                    "power_factor": float(r.power_factor if r.power_factor is not None else 0.95),
+                    "ambient_temp_c": float(r.ambient_temp_c if r.ambient_temp_c is not None else 26.0),
+                }
+                for r in stream_readings
+            ]
+            detected.extend(ml_engine.detect_realtime_packet_anomalies(
+                packets=stream_packets,
+                history_readings=batch_readings or readings,
+                rated_capacity_kw=meter.rated_capacity_kw,
+                iso_artifact_path=iso_path,
+                residual_std=res_std,
+            ))
+
+    existing_keys = {
+        (ml_engine._utc_naive(a.detected_at), a.anomaly_type)
         for a in db.query(models.AnomalyAlert)
         .filter(
             models.AnomalyAlert.organization_id == org_id,
@@ -217,8 +253,10 @@ def _sync_anomalies_for_meter(
     }
     created = 0
     for item in detected:
-        if item["detected_at"] in existing_ts:
+        key = (ml_engine._utc_naive(item["detected_at"]), item["anomaly_type"])
+        if key in existing_keys:
             continue
+        existing_keys.add(key)
         db.add(models.AnomalyAlert(
             organization_id=org_id,
             meter_id=meter.id,
@@ -388,7 +426,9 @@ def ingest_telemetry(
         ing, dedup = _upsert_telemetry_rows(db, context.organization.id, mid, rows)
         total_ingested += ing
         total_dedup += dedup
-        total_anomalies += _sync_anomalies_for_meter(db, context.organization.id, meters_by_id[mid])
+        total_anomalies += _sync_anomalies_for_meter(
+            db, context.organization.id, meters_by_id[mid], live_rows=rows
+        )
 
     return schemas.TelemetryIngestResponse(
         ingested_count=total_ingested,

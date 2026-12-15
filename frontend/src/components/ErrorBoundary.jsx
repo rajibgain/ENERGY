@@ -60,7 +60,7 @@ export default class ErrorBoundary extends Component {
             <p style={{ fontSize: '13px', color: '#566055', margin: '0 0 20px', lineHeight: 1.5 }}>
               SyncSpace encountered an unexpected interface error. You can reload the workspace or return to the sign-in screen.
             </p>
-            {this.state.error?.message && (
+            {import.meta.env.DEV && this.state.error?.message && (
               <pre style={{
                 background: '#f9f9f6',
                 border: '1px solid #e1e3d8',

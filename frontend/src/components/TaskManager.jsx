@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   CheckCircle2, Plus, Check, Trash2, User, Calendar
 } from 'lucide-react';
-import { createTask, updateTask, deleteTask } from '../services/api';
+import { createTask, updateTask, deleteTask, errorMessage } from '../services/api';
+import { validateVerificationReadings } from '../utils/taskValidation';
 
-export default function TaskManager({ tasks, rooms, organization, onRefresh, isDemo, canManage }) {
+export default function TaskManager({ tasks, setTasks, rooms, organization, onRefresh, isDemo, canManage }) {
   const [filter, setFilter] = useState('all');
   const [createModal, setCreateModal] = useState(false);
   const [verifyModal, setVerifyModal] = useState(null); // task object when verifying
@@ -19,6 +20,24 @@ export default function TaskManager({ tasks, rooms, organization, onRefresh, isD
   const [verifyReadings, setVerifyReadings] = useState({ before_kwh: '', after_kwh: '' });
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState('');
+  const [modalError, setModalError] = useState('');
+
+  useEffect(() => {
+    if (!createModal && !verifyModal) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key !== 'Escape' || busy) return;
+      if (createModal) {
+        setCreateModal(false);
+        setModalError('');
+      }
+      if (verifyModal) {
+        setVerifyModal(null);
+        setModalError('');
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [createModal, verifyModal, busy]);
 
   const tariff = organization?.tariffRate || 8.0;
 
@@ -29,9 +48,30 @@ export default function TaskManager({ tasks, rooms, organization, onRefresh, isD
 
   const handleCreate = async (e) => {
     e.preventDefault();
-    if (!draft.title.trim()) return;
+    if (!draft.title.trim()) {
+      setModalError('Enter a task title.');
+      return;
+    }
+    setModalError('');
     if (isDemo) {
-      setToast('Tasks are illustrative in demo mode.');
+      const demoTask = {
+        id: Date.now(),
+        title: draft.title.trim(),
+        description: draft.description.trim(),
+        assigned_to: draft.assigned_to.trim() || null,
+        priority: draft.priority,
+        due_date: draft.due_date || null,
+        room_id: draft.room_id ? Number(draft.room_id) : null,
+        status: 'open',
+        before_reading_kwh: null,
+        after_reading_kwh: null,
+        verified_savings_kwh: null,
+        verified_savings_inr: null,
+        created_at: new Date().toISOString().slice(0, 10),
+      };
+      setTasks?.((prev) => [demoTask, ...(prev || [])]);
+      setDraft({ title: '', description: '', assigned_to: '', priority: 'medium', due_date: '', room_id: '' });
+      setToast('Demo task added to this browser session.');
       setCreateModal(false);
       return;
     }
@@ -49,52 +89,76 @@ export default function TaskManager({ tasks, rooms, organization, onRefresh, isD
       setCreateModal(false);
       setToast('Audit task created.');
       if (onRefresh) await onRefresh();
-    } catch {
-      setToast('Failed to create task.');
+    } catch (err) {
+      setModalError(errorMessage(err, 'Failed to create task.'));
     } finally {
       setBusy(false);
     }
   };
 
   const handleStatusChange = async (task, nextStatus) => {
-    if (isDemo) return;
+    if (isDemo) {
+      setTasks?.((prev) => (prev || []).map((item) => (
+        item.id === task.id ? { ...item, status: nextStatus } : item
+      )));
+      setToast(`Demo task marked ${nextStatus.replace('_', ' ')}.`);
+      return;
+    }
     try {
       await updateTask(task.id, { status: nextStatus });
       if (onRefresh) await onRefresh();
-    } catch {
-      setToast('Failed to update status.');
+    } catch (err) {
+      setToast(errorMessage(err, 'Failed to update status.'));
     }
   };
 
   const handleDelete = async (task) => {
     if (!window.confirm(`Delete audit task "${task.title}"?`)) return;
     if (isDemo) {
-      setToast('Task deletion is disabled in demo mode.');
+      setTasks?.((prev) => (prev || []).filter((item) => item.id !== task.id));
+      setToast('Demo task removed.');
       return;
     }
     try {
       await deleteTask(task.id);
       setToast('Audit task deleted.');
       if (onRefresh) await onRefresh();
-    } catch {
-      setToast('Failed to delete task.');
+    } catch (err) {
+      setToast(errorMessage(err, 'Failed to delete task.'));
     }
   };
 
   const handleSaveVerification = async (e) => {
     e.preventDefault();
     if (!verifyModal) return;
-    const beforeVal = parseFloat(verifyReadings.before_kwh);
-    const afterVal = parseFloat(verifyReadings.after_kwh);
+    const validation = validateVerificationReadings(verifyReadings.before_kwh, verifyReadings.after_kwh);
 
-    if (isNaN(beforeVal) || isNaN(afterVal) || beforeVal < afterVal) {
-      setToast('Enter valid readings where before reading >= after reading.');
+    if (!validation.ok) {
+      setModalError(validation.error);
       return;
     }
+    setModalError('');
+    const { beforeVal, afterVal } = validation;
 
     if (isDemo) {
-      setToast('Saved verified savings in demo session.');
+      const savedKwh = Number((beforeVal - afterVal).toFixed(2));
+      const savedInr = Number((savedKwh * tariff).toFixed(2));
+      setTasks?.((prev) => (prev || []).map((item) => (
+        item.id === verifyModal.id
+          ? {
+            ...item,
+            status: 'completed',
+            before_reading_kwh: beforeVal,
+            after_reading_kwh: afterVal,
+            verified_savings_kwh: savedKwh,
+            verified_savings_inr: savedInr,
+            completed_at: new Date().toISOString().slice(0, 10),
+          }
+          : item
+      )));
       setVerifyModal(null);
+      setVerifyReadings({ before_kwh: '', after_kwh: '' });
+      setToast('Saved verified savings in demo session.');
       return;
     }
 
@@ -109,8 +173,8 @@ export default function TaskManager({ tasks, rooms, organization, onRefresh, isD
       setVerifyReadings({ before_kwh: '', after_kwh: '' });
       setToast('Verified meter savings logged successfully!');
       if (onRefresh) await onRefresh();
-    } catch {
-      setToast('Failed to log verification.');
+    } catch (err) {
+      setModalError(errorMessage(err, 'Failed to log verification.'));
     } finally {
       setBusy(false);
     }
@@ -119,7 +183,7 @@ export default function TaskManager({ tasks, rooms, organization, onRefresh, isD
   const calculatePreviewSavings = () => {
     const b = parseFloat(verifyReadings.before_kwh);
     const a = parseFloat(verifyReadings.after_kwh);
-    if (!isNaN(b) && !isNaN(a) && b >= a) {
+    if (!isNaN(b) && !isNaN(a) && b >= 0 && a >= 0 && b >= a) {
       const savedKwh = b - a;
       const savedInr = savedKwh * tariff;
       return { kwh: savedKwh.toFixed(1), inr: savedInr.toLocaleString('en-IN', { maximumFractionDigits: 0 }) };
@@ -138,7 +202,7 @@ export default function TaskManager({ tasks, rooms, organization, onRefresh, isD
           <p>List energy-saving fixes (like switching to LEDs or adding AC timers) and enter before-and-after meter readings to prove real savings.</p>
         </div>
         {canManage && (
-          <button className="ss-btn-subtle" onClick={() => setCreateModal(true)}>
+          <button className="ss-btn-subtle" onClick={() => { setModalError(''); setCreateModal(true); }}>
             <Plus size={14} /> New Saving Task
           </button>
         )}
@@ -251,6 +315,7 @@ export default function TaskManager({ tasks, rooms, organization, onRefresh, isD
                         className="ss-btn-subtle"
                         style={{ fontSize: '11px', padding: '4px 10px' }}
                         onClick={() => {
+                          setModalError('');
                           setVerifyModal(task);
                           setVerifyReadings({
                             before_kwh: task.before_reading_kwh != null ? String(task.before_reading_kwh) : '',
@@ -289,13 +354,18 @@ export default function TaskManager({ tasks, rooms, organization, onRefresh, isD
 
       {/* Create Task Modal */}
       {createModal && (
-        <div className="ss-modal-backdrop" onClick={() => setCreateModal(false)}>
-          <div className="ss-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="ss-modal-backdrop" onClick={() => !busy && setCreateModal(false)}>
+          <div className="ss-modal" role="dialog" aria-modal="true" aria-label="Create Saving Task" onClick={(e) => e.stopPropagation()}>
             <div className="ss-modal-head">
               <h3>Create Saving Task</h3>
               <button className="ss-modal-close" onClick={() => setCreateModal(false)}>✕</button>
             </div>
             <form onSubmit={handleCreate}>
+              {modalError && (
+                <div role="alert" style={{ padding: '9px 12px', marginBottom: '12px', borderRadius: '6px', background: '#fff1ef', border: '1px solid #f0b8b0', color: '#8f291c', fontSize: '12px' }}>
+                  {modalError}
+                </div>
+              )}
               <div style={{ display: 'grid', gap: '12px' }}>
                 <label className="ss-form-label">
                   <span>Task Title *</span>
@@ -375,13 +445,18 @@ export default function TaskManager({ tasks, rooms, organization, onRefresh, isD
 
       {/* Record Verification Modal */}
       {verifyModal && (
-        <div className="ss-modal-backdrop" onClick={() => setVerifyModal(null)}>
-          <div className="ss-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="ss-modal-backdrop" onClick={() => !busy && setVerifyModal(null)}>
+          <div className="ss-modal" role="dialog" aria-modal="true" aria-label="Verify Real Meter Savings" onClick={(e) => e.stopPropagation()}>
             <div className="ss-modal-head">
               <h3>Verify Real Meter Savings</h3>
               <button className="ss-modal-close" onClick={() => setVerifyModal(null)}>✕</button>
             </div>
             <form onSubmit={handleSaveVerification}>
+              {modalError && (
+                <div role="alert" style={{ padding: '9px 12px', marginBottom: '12px', borderRadius: '6px', background: '#fff1ef', border: '1px solid #f0b8b0', color: '#8f291c', fontSize: '12px' }}>
+                  {modalError}
+                </div>
+              )}
               <p style={{ fontSize: '13px', color: '#566055', marginBottom: '14px' }}>
                 Enter the meter reading before and after your fix to calculate the exact electricity units and money saved.
               </p>
@@ -390,6 +465,7 @@ export default function TaskManager({ tasks, rooms, organization, onRefresh, isD
                   <span>Reading Before Fix (units / kWh)</span>
                   <input
                     type="number"
+                    min="0"
                     step="0.1"
                     required
                     placeholder="e.g. 500.0"
@@ -401,6 +477,7 @@ export default function TaskManager({ tasks, rooms, organization, onRefresh, isD
                   <span>Reading After Fix (units / kWh)</span>
                   <input
                     type="number"
+                    min="0"
                     step="0.1"
                     required
                     placeholder="e.g. 350.0"

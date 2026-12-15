@@ -93,6 +93,14 @@ export default function ZoneBenchmarkingModal({ room, organization, onClose, isD
     return () => { cancelled = true; };
   }, [room, isDemo, initialArea, initialType, buildDemoBenchmark]);
 
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') onClose?.();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   const handleApply = (e) => {
     e.preventDefault();
     loadBenchmark(Number(area), zoneType);
@@ -102,7 +110,7 @@ export default function ZoneBenchmarkingModal({ room, organization, onClose, isD
 
   return (
     <div className="ss-modal-backdrop" onClick={onClose}>
-      <div className="ss-modal" style={{ maxWidth: '580px' }} onClick={(e) => e.stopPropagation()}>
+      <div className="ss-modal" role="dialog" aria-modal="true" aria-label="Room Efficiency Score" style={{ maxWidth: '580px' }} onClick={(e) => e.stopPropagation()}>
         <div className="ss-modal-head">
           <div>
             <span style={{ fontSize: '10px', color: '#798076', letterSpacing: '0.12em', textTransform: 'uppercase' }}>

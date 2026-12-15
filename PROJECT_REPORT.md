@@ -4,7 +4,7 @@
 **Topic:** Defensible Schedule-and-Equipment Energy Planning & Analytics  
 **Prepared by:** SyncSpace Engineering Team  
 **Application Repository:** `D:\energy management`  
-**Target Environment:** FastAPI (Python 3.14), React 18, Vite 8, PostgreSQL / SQLite (Alembic), Redis
+**Target Environment:** FastAPI (Python 3.14), React 19, Vite 8, PostgreSQL / SQLite (Alembic), Redis
 
 ---
 
@@ -18,7 +18,7 @@ SyncSpace replaces crude "full rated load" assumptions with an engineering-defen
 
 ## 2. Core Constraints & Architectural Philosophy
 
-1. **Strict Hardware Boundary (Zero IoT Dependency):** SyncSpace intentionally does not build or assume live IoT hardware streaming (e.g., no microcontrollers, Arduino, ESP32, or raw socket listeners). All real-world interval comparisons are performed via standardized CSV uploads. This architectural boundary ensures universal compatibility across facilities regardless of whether expensive smart-meter infrastructure is present.
+1. **Zero Physical Hardware Dependency:** SyncSpace requires no physical IoT hardware (microcontrollers or field gateways) to operate. Historical comparisons work via standardized CSV uploads, while the Smart Grid module also supports REST JSON telemetry streaming (`POST /api/v1/telemetry/ingest`) and synthetic simulation for load-forecasting and anomaly-detection demonstrations.
 2. **Deterministic & Defensible Planning:** A schedule gap is treated as a prioritized operational planning signal rather than an unsubstantiated claim of waste. Energy estimates are validated against empirical interval meter uploads and verified through post-intervention audit logging.
 3. **No Unsubstantiated Regulatory Metrics:** All statutory compliance figures are strictly linked to authoritative standards from the Bureau of Energy Efficiency (BEE), Ministry of Power, Government of India, clearly separating statutory whole-building mandates from indicative space-level audit baselines.
 
@@ -27,7 +27,7 @@ SyncSpace replaces crude "full rated load" assumptions with an engineering-defen
 ## 3. Platform Capabilities by Phase
 
 ### Phase 1: Defensible Energy Modeling & Interactive Scenario Tools
-- **The "What-If" Scenario Simulator:** Interactive client-side testing environment (`WhatIfSimulator.jsx`) allowing energy managers to manipulate sliders for schedule cutbacks, LED lighting retrofits, and cooling temperature setpoint adjustments. Computes real-time daily cost savings (₹/day), emissions abatement ($\text{kg CO}_2\text{e/day}$), and payback periods based on user-entered project capital expenditure.
+- **The "What-If" Scenario Simulator:** Interactive client-side testing environment (`ScenarioTools.jsx`) allowing energy managers to manipulate sliders for schedule cutbacks, LED lighting retrofits, and cooling temperature setpoint adjustments. Computes real-time daily cost savings (₹/day), emissions abatement ($\text{kg CO}_2\text{e/day}$), and payback periods based on user-entered project capital expenditure.
 - **Model Refinements:** Replaced flat full-load assumptions with equipment-specific **Load Factors** (e.g., split air conditioners at 0.60, fluorescent lighting at 1.0) and **Standby Power** ratings (5–10% idle baseline for electronics and IT equipment).
 - **Time-of-Use (ToU) / Slab Tariffs:** Flexible organization-level tariff options supporting uniform flat rates or weighted peak/off-peak time-of-day structures.
 - **Rooftop Solar Feasibility Tool:** Localized solar generation calculator calibrated to Kolkata/Eastern India solar insolations (4.5–5.0 kWh/kWp/day) estimating optimal system sizing, capital cost ranges, bill offsets, and simple payback.
@@ -49,7 +49,7 @@ SyncSpace replaces crude "full rated load" assumptions with an engineering-defen
 - **Transactional SMTP Email Workflows:** Secure asynchronous mailer (`backend/email_service.py`) supporting team invitation dispatches, HMAC-SHA256 password resets, and automated alerts for upcoming bill due dates (<7 days) and high energy gaps (>50 kWh/day).
 - **Production Redis Enforcement:** Sliding-window rate limiter (`backend/rate_limiter.py`) configured with strict environment checks: when `APP_ENV=production`, Redis is mandatory and verifies connectivity at boot, rejecting fallback and returning HTTP 503 if unavailable. In-memory sliding window fallback is strictly restricted to development/test runs.
 - **Frontend Code Splitting & Performance:** Optimized Vite bundle architecture with Rollup `manualChunks` (`vendor-charts`, `vendor-react`, `vendor-icons`, `vendor-misc`) and dynamic `React.lazy` loading for modal components, eliminating the monolithic 809 kB bundle warning (maximum chunk reduced to 381 kB, build time <1s).
-- **Zero-Warning Pytest Suite:** Expanded test suite to 25 automated tests with 0 warnings on Python 3.14, fully eliminating deprecated `datetime.utcnow()` references in favor of timezone-aware UTC timestamps.
+- **Smart Grid ML & Test Suite:** Expanded with Ridge/XGBoost/MLP short-term load forecasting (`ml_engine.py`, `SmartGridLab.jsx`), hybrid 3-sigma + Isolation Forest anomaly detection, ReportLab PDF/CSV audit exports (`report_generator.py`), and **48 automated backend pytest tests** plus **6 frontend Node tests** using timezone-aware UTC timestamps.
 
 ---
 
@@ -128,7 +128,7 @@ The system computes Energy Performance Index ($\text{EPI} = \text{Annual kWh} \d
 
 ```mermaid
 flowchart TD
-    subgraph Client["Frontend Client (React 18 + Vite 8)"]
+    subgraph Client["Frontend Client (React 19 + Vite 8)"]
         UI[Workspace Dashboard]
         WIF[What-If Simulator]
         MVM[Modeled vs Measured Recharts]
@@ -206,43 +206,7 @@ flowchart TD
 ## 8. Verified Engineering Audit Results
 
 ### 8.1 Automated Test Suite Verification (Pytest)
-The test suite was executed in an isolated environment running Python 3.14.7, Pytest 9.2.0, and AnyIO 4.15.1 against an in-memory SQLite database instance:
-
-```text
-============================= test session starts =============================
-platform win32 -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- D:\energy management\backend\.venv\Scripts\python.exe
-rootdir: D:\energy management\backend, configfile: pytest.ini
-collected 25 items
-
-tests/test_api_endpoints.py::test_get_appliance_templates PASSED         [  4%]
-tests/test_api_endpoints.py::test_create_room_and_deduplicate_schedules PASSED [  8%]
-tests/test_api_endpoints.py::test_meter_data_csv_upload_and_summary PASSED [ 12%]
-tests/test_data_isolation.py::test_organization_data_isolation PASSED    [ 16%]
-tests/test_energy_calculations.py::test_required_exact_energy_calculation PASSED [ 20%]
-tests/test_energy_calculations.py::test_energy_with_load_factor_and_standby PASSED [ 24%]
-tests/test_energy_calculations.py::test_schedule_overlapping_merge PASSED [ 28%]
-tests/test_energy_calculations.py::test_time_of_use_blended_tariff PASSED [ 32%]
-tests/test_migrations_compatibility.py::test_alembic_configuration_and_head_revision PASSED [ 36%]
-tests/test_migrations_compatibility.py::test_database_schema_and_constraints_integrity PASSED [ 40%]
-tests/test_password_reset_and_alerts.py::test_password_reset_flow PASSED [ 44%]
-tests/test_password_reset_and_alerts.py::test_automated_alerts_dispatch PASSED [ 48%]
-tests/test_rbac_permissions.py::test_rbac_staff_role_restrictions PASSED [ 52%]
-tests/test_rbac_permissions.py::test_rbac_manager_role_capabilities_and_limits PASSED [ 56%]
-tests/test_rbac_permissions.py::test_rbac_admin_vs_owner_invitation_restrictions PASSED [ 60%]
-tests/test_redis_ratelimit_and_forecast_edge_cases.py::test_production_redis_mandatory_enforcement PASSED [ 64%]
-tests/test_redis_ratelimit_and_forecast_edge_cases.py::test_in_memory_ratelimit_sliding_window PASSED [ 68%]
-tests/test_redis_ratelimit_and_forecast_edge_cases.py::test_forecasting_edge_cases PASSED [ 72%]
-tests/test_schedule_overlap_and_csv.py::test_schedule_overlap_rejection PASSED [ 76%]
-tests/test_schedule_overlap_and_csv.py::test_batch_schedule_csv_overlap_and_malformed_input PASSED [ 80%]
-tests/test_schedule_overlap_and_csv.py::test_malformed_csv_error_handling PASSED [ 84%]
-tests/test_tasks_and_analytics.py::test_audit_task_crud_and_verified_savings PASSED [ 88%]
-tests/test_tasks_and_analytics.py::test_bill_trends_anomaly_detection PASSED [ 92%]
-tests/test_tasks_and_analytics.py::test_bill_forecasting PASSED          [ 96%]
-tests/test_tasks_and_analytics.py::test_ecbc_bee_benchmarking PASSED     [100%]
-
-============================= 25 passed in 4.21s ==============================
-```
-**Test Results Summary:** **25 Passed / 0 Failed / 0 Warnings** (Execution Time: 4.21s).
+The backend test suite (`.\.venv\Scripts\python.exe -m pytest -v`) executes **48 automated tests across 12 modules** in an isolated in-memory SQLite database on Python 3.14.7 (`48 Passed / 0 Failed`), alongside 6 passing frontend unit tests (`npm test`).
 
 ### 8.2 Frontend Production Build & Code Splitting Verification (Vite)
 Executed `npm run build` in `frontend/`:
@@ -274,7 +238,7 @@ dist/assets/vendor-charts-C2Rve2lh.js          381.41 kB │ gzip: 109.98 kB
 
 ### 8.3 Database & Migration State Integrity
 - **Live Database:** Verified PostgreSQL active on `localhost:5432/syncspace`.
-- **Alembic State:** Head revision `5d7c26b5329f` confirmed via `test_alembic_configuration_and_head_revision`.
+- **Alembic State:** Target head revision `c3a9f1d2e8b4` confirmed via `test_alembic_configuration_and_head_revision` and clean SQLite upgrade test (`test_fresh_sqlite_database_can_upgrade_to_head`). (Note: when running against an existing database created via dev `create_all`, verify `alembic current` matches `c3a9f1d2e8b4`.)
 - **Zero Data Loss:** Complete record preservation verified via backup snapshot `backend/backup_syncspace.json` (1 Organization, 1 User, 1 Room, 2 Appliances, 5 Schedules, 16 Appliance Templates intact).
 
 ---

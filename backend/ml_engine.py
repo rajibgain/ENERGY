@@ -400,6 +400,95 @@ def generate_forecasts_from_artifact(
     return forecast_rows
 
 
+def _classify_electrical_anomaly(
+    ts: datetime,
+    actual_kw: float,
+    exp_kw: float,
+    voltage: float,
+    pf: float,
+    rated_capacity_kw: float,
+    sigma: float,
+    iso_flag: bool = False,
+    iso_score: float = 0.0,
+) -> dict[str, Any] | None:
+    """Classifies a single observation against residual, Isolation Forest, and electrical rules."""
+    residual = actual_kw - exp_kw
+    hour = ts.hour
+
+    eff_sigma = max(sigma, 0.12 * max(exp_kw, 1.0), 0.75)
+    is_residual_outlier = abs(residual) > 3.0 * eff_sigma
+    is_iso_outlier = bool(iso_flag) and float(iso_score) >= 0.52
+
+    is_sensor_drop = actual_kw <= 0.05 and exp_kw >= max(1.5, 0.05 * rated_capacity_kw)
+    is_voltage_sag = voltage > 0 and voltage < 208.0
+    is_pf_drop = pf < 0.78 and actual_kw > 1.0
+    is_off_hour_phantom = (hour >= 23 or hour <= 5) and residual > max(2.2 * eff_sigma, 0.25 * exp_kw, 1.5)
+    is_peak_spike = residual > 3.0 * eff_sigma
+
+    if not (is_sensor_drop or is_voltage_sag or is_pf_drop or is_off_hour_phantom or is_residual_outlier or is_iso_outlier):
+        return None
+
+    if is_sensor_drop:
+        anomaly_type = "sensor_drop"
+        severity = "critical"
+        method = "residual_3sigma"
+    elif is_voltage_sag:
+        anomaly_type = "voltage_sag"
+        severity = "critical" if voltage < 198.0 else "high"
+        method = "hybrid" if is_iso_outlier else "isolation_forest"
+    elif is_pf_drop:
+        anomaly_type = "power_factor_drop"
+        severity = "medium"
+        method = "isolation_forest"
+    elif is_off_hour_phantom:
+        anomaly_type = "phantom_load"
+        severity = "high" if residual > 3.5 * eff_sigma else "medium"
+        method = "hybrid" if is_iso_outlier else "residual_3sigma"
+    elif is_peak_spike:
+        anomaly_type = "peak_spike"
+        severity = "critical" if residual > 4.5 * eff_sigma else "high"
+        method = "hybrid" if is_iso_outlier else "residual_3sigma"
+    else:
+        anomaly_type = "baseline_drift"
+        severity = "medium" if abs(residual) > 2.0 * eff_sigma else "low"
+        method = "isolation_forest"
+
+    score = max(
+        float(iso_score),
+        min(1.0, abs(residual) / max(4.0 * eff_sigma, 1.0)),
+    )
+    if is_sensor_drop or is_voltage_sag:
+        score = max(score, 0.85)
+
+    return {
+        "detected_at": ts,
+        "anomaly_type": anomaly_type,
+        "severity": severity,
+        "actual_kw": round(actual_kw, 4),
+        "expected_kw": round(exp_kw, 4),
+        "residual_kw": round(residual, 4),
+        "anomaly_score": round(min(1.0, max(0.0, score)), 4),
+        "detection_method": method,
+    }
+
+
+def _baseline_for_sparse_frame(df: pd.DataFrame, rated_capacity_kw: float) -> tuple[np.ndarray, float]:
+    """Computes expected kW and residual std without collapsing single-sample hours to zero residual."""
+    nominal_kw = max(1.5, float(rated_capacity_kw or 50.0) * 0.45)
+    nonzero = df.loc[df["active_power_kw"] > 0.05, "active_power_kw"]
+    global_med = float(nonzero.median()) if len(nonzero) >= 3 else nominal_kw
+
+    hour_groups = df.groupby(df.index.hour)["active_power_kw"]
+    hour_counts = hour_groups.transform("count")
+    hourly_med = hour_groups.transform("median")
+
+    expected = np.where(hour_counts >= 2, hourly_med.to_numpy(dtype=float), global_med)
+    # Prevent all-zero or sparse-zero buckets from masking a sensor dropout
+    expected = np.where((expected <= 0.05) & (df["active_power_kw"].to_numpy(dtype=float) <= 0.05), nominal_kw, expected)
+    sigma = max(float(np.std(df["active_power_kw"].to_numpy(dtype=float) - expected)), 0.5)
+    return expected, sigma
+
+
 def detect_hybrid_anomalies(
     readings: Iterable[Any],
     rated_capacity_kw: float = 50.0,
@@ -427,10 +516,8 @@ def detect_hybrid_anomalies(
             sigma = max(sigma, float(payload.get("residual_std", 0.5)))
 
     if expected is None:
-        # Diurnal median baseline per hour-of-day as zero-dependency fallback
-        hourly_medians = df.groupby(df.index.hour)["active_power_kw"].transform("median")
-        expected = hourly_medians.to_numpy(dtype=float)
-        sigma = max(float(np.std(df["active_power_kw"].to_numpy(dtype=float) - expected)), 0.5)
+        expected, fallback_sigma = _baseline_for_sparse_frame(df, rated_capacity_kw)
+        sigma = max(sigma, fallback_sigma)
 
     iso_scores = np.zeros(len(df), dtype=float)
     iso_flags = np.zeros(len(df), dtype=bool)
@@ -454,68 +541,103 @@ def detect_hybrid_anomalies(
 
     alerts = []
     for i, (ts, row) in enumerate(df.iterrows()):
-        actual_kw = float(row["active_power_kw"])
-        exp_kw = float(expected[i])
-        residual = actual_kw - exp_kw
-        voltage = float(row["voltage_v"])
-        pf = float(row["power_factor"])
-        hour = ts.hour
-
-        eff_sigma = max(sigma, 0.12 * max(exp_kw, 1.0), 0.75)
-        is_residual_outlier = abs(residual) > 3.0 * eff_sigma
-        is_iso_outlier = bool(iso_flags[i]) and float(iso_scores[i]) >= 0.52
-
-        is_sensor_drop = actual_kw <= 0.05 and exp_kw >= max(1.5, 0.05 * rated_capacity_kw)
-        is_voltage_sag = voltage > 0 and voltage < 208.0
-        is_pf_drop = pf < 0.78 and actual_kw > 1.0
-        is_off_hour_phantom = (hour >= 23 or hour <= 5) and residual > max(2.2 * eff_sigma, 0.25 * exp_kw, 1.5)
-        is_peak_spike = residual > 3.0 * eff_sigma
-
-        if not (is_sensor_drop or is_voltage_sag or is_pf_drop or is_off_hour_phantom or is_residual_outlier or is_iso_outlier):
-            continue
-
-        if is_sensor_drop:
-            anomaly_type = "sensor_drop"
-            severity = "critical"
-            method = "residual_3sigma"
-        elif is_voltage_sag:
-            anomaly_type = "voltage_sag"
-            severity = "critical" if voltage < 198.0 else "high"
-            method = "hybrid" if is_iso_outlier else "isolation_forest"
-        elif is_pf_drop:
-            anomaly_type = "power_factor_drop"
-            severity = "medium"
-            method = "isolation_forest"
-        elif is_off_hour_phantom:
-            anomaly_type = "phantom_load"
-            severity = "high" if residual > 3.5 * eff_sigma else "medium"
-            method = "hybrid" if is_iso_outlier else "residual_3sigma"
-        elif is_peak_spike:
-            anomaly_type = "peak_spike"
-            severity = "critical" if residual > 4.5 * eff_sigma else "high"
-            method = "hybrid" if is_iso_outlier else "residual_3sigma"
-        else:
-            anomaly_type = "baseline_drift"
-            severity = "medium" if abs(residual) > 2.0 * eff_sigma else "low"
-            method = "isolation_forest"
-
-        score = max(
-            float(iso_scores[i]),
-            min(1.0, abs(residual) / max(4.0 * eff_sigma, 1.0)),
+        alert = _classify_electrical_anomaly(
+            ts=ts.to_pydatetime(),
+            actual_kw=float(row["active_power_kw"]),
+            exp_kw=float(expected[i]),
+            voltage=float(row["voltage_v"]),
+            pf=float(row["power_factor"]),
+            rated_capacity_kw=rated_capacity_kw,
+            sigma=sigma,
+            iso_flag=bool(iso_flags[i]),
+            iso_score=float(iso_scores[i]),
         )
-        if is_sensor_drop or is_voltage_sag:
-            score = max(score, 0.85)
+        if alert is not None:
+            alerts.append(alert)
 
-        alerts.append({
-            "detected_at": ts.to_pydatetime(),
-            "anomaly_type": anomaly_type,
-            "severity": severity,
-            "actual_kw": round(actual_kw, 4),
-            "expected_kw": round(exp_kw, 4),
-            "residual_kw": round(residual, 4),
-            "anomaly_score": round(min(1.0, max(0.0, score)), 4),
-            "detection_method": method,
-        })
+    alerts.sort(key=lambda a: a["detected_at"], reverse=True)
+    return alerts
+
+
+def detect_realtime_packet_anomalies(
+    packets: list[dict[str, Any]],
+    history_readings: Iterable[Any],
+    rated_capacity_kw: float = 50.0,
+    iso_artifact_path: str | None = None,
+    residual_std: float | None = None,
+) -> list[dict[str, Any]]:
+    """Evaluates live incoming telemetry packets individually without averaging away sub-hour faults."""
+    if not packets:
+        return []
+
+    nominal_kw = max(1.5, float(rated_capacity_kw or 50.0) * 0.45)
+    packet_ts_set = {p["recorded_at"] for p in packets}
+
+    # Build clean historical baseline excluding the current packet timestamps and zero-dropouts
+    by_hour: dict[int, list[float]] = {}
+    all_nonzero: list[float] = []
+    for r in history_readings:
+        ts = _utc_naive(r.recorded_at)
+        if ts in packet_ts_set:
+            continue
+        kw = float(r.active_power_kw)
+        if kw > 0.05:
+            by_hour.setdefault(ts.hour, []).append(kw)
+            all_nonzero.append(kw)
+
+    global_med = float(np.median(all_nonzero)) if len(all_nonzero) >= 3 else nominal_kw
+    sigma = max(float(residual_std or 0.0), 0.75)
+
+    iso_model = None
+    if iso_artifact_path:
+        iso_res = Path(iso_artifact_path).resolve()
+        if ML_ARTIFACTS_DIR.resolve() in iso_res.parents and iso_res.exists():
+            iso_model = joblib.load(iso_res)["model"]
+
+    alerts = []
+    for pkt in packets:
+        ts = _utc_naive(pkt["recorded_at"])
+        hour_vals = by_hour.get(ts.hour, [])
+        if len(hour_vals) >= 2:
+            exp_kw = float(np.median(hour_vals))
+        else:
+            exp_kw = global_med
+
+        actual_kw = float(pkt["active_power_kw"])
+        voltage = float(pkt.get("voltage_v", 230.0))
+        pf = float(pkt.get("power_factor", 0.95))
+        current_a = float(pkt.get("current_a", (actual_kw * 1000.0) / max(voltage * pf, 1.0)))
+        ambient_temp = float(pkt.get("ambient_temp_c", 26.0))
+
+        iso_flag = False
+        iso_score = 0.0
+        if iso_model is not None:
+            feat = pd.DataFrame([{
+                "active_power_kw": actual_kw,
+                "voltage_v": voltage,
+                "current_a": current_a,
+                "power_factor": pf,
+                "ambient_temp_c": ambient_temp,
+                "hour_sin": math.sin(2.0 * math.pi * ts.hour / 24.0),
+                "hour_cos": math.cos(2.0 * math.pi * ts.hour / 24.0),
+            }])[ISO_FEATURES]
+            iso_flag = bool(iso_model.predict(feat)[0] == -1)
+            raw_score = float(-iso_model.decision_function(feat)[0])
+            iso_score = float(np.clip((raw_score + 0.25) * 1.4, 0.0, 1.0))
+
+        alert = _classify_electrical_anomaly(
+            ts=ts,
+            actual_kw=actual_kw,
+            exp_kw=exp_kw,
+            voltage=voltage,
+            pf=pf,
+            rated_capacity_kw=rated_capacity_kw,
+            sigma=sigma,
+            iso_flag=iso_flag,
+            iso_score=iso_score,
+        )
+        if alert is not None:
+            alerts.append(alert)
 
     alerts.sort(key=lambda a: a["detected_at"], reverse=True)
     return alerts
@@ -567,14 +689,15 @@ def evaluate_anomaly_benchmark(
     # Pick 4 distinct indices in the final 48h test window
     tail_start = max(24, n - 48)
     idx_spike = min(n - 1, tail_start + 6)
-    idx_phantom = min(n - 1, tail_start + 16)
-    # Ensure phantom index hits an off-hour if possible
-    for cand in range(tail_start, n):
-        if clean_df.index[cand].hour in (1, 2, 3, 4):
-            idx_phantom = cand
-            break
     idx_drop = min(n - 1, tail_start + 26)
     idx_sag = min(n - 1, tail_start + 36)
+    used_indices = {idx_spike, idx_drop, idx_sag}
+    idx_phantom = min(n - 1, tail_start + 16)
+    # Ensure phantom index hits an off-hour without colliding with other fault indices
+    for cand in range(tail_start, n):
+        if cand not in used_indices and clean_df.index[cand].hour in (1, 2, 3, 4):
+            idx_phantom = cand
+            break
     injected_indices = sorted({idx_spike, idx_phantom, idx_drop, idx_sag})
 
     # Inject faults

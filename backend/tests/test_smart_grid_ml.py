@@ -207,3 +207,110 @@ def test_smart_grid_rbac_and_org_isolation(make_authenticated_client):
         },
     ).status_code == 403
     assert staff_b.get("/api/v1/meters/").status_code == 200
+
+
+def test_live_telemetry_fresh_meter_and_same_hour_multi_anomalies(auth_client):
+    """P0-1 regression: fresh meters and same-hour live packets must detect 0 kW drops,
+    voltage sags, and power spikes without averaging faults away or suppressing alerts.
+    """
+    meter = auth_client.post(
+        "/api/v1/meters/",
+        json={
+            "meter_code": "MTR-LIVE-01",
+            "zone_name": "Live Stream Zone",
+            "meter_type": "main_incomer",
+            "rated_capacity_kw": 50.0,
+        },
+    ).json()
+    meter_id = meter["id"]
+    base_ts = datetime(2026, 12, 15, 14, 5, 0, tzinfo=timezone.utc)
+
+    # 1. Normal daytime reading on a fresh meter -> 0 anomalies
+    res_norm = auth_client.post(
+        "/api/v1/telemetry/ingest",
+        json={
+            "meter_id": "MTR-LIVE-01",
+            "timestamp": base_ts.isoformat(),
+            "active_power_kw": 24.0,
+            "voltage_v": 230.2,
+            "power_factor": 0.96,
+        },
+    )
+    assert res_norm.status_code == 200
+    assert res_norm.json()["anomalies_detected"] == 0
+
+    # 2. 0 kW sensor drop on fresh meter -> sensor_drop detected
+    res_drop = auth_client.post(
+        "/api/v1/telemetry/ingest",
+        json={
+            "meter_id": "MTR-LIVE-01",
+            "timestamp": (base_ts + timedelta(seconds=10)).isoformat(),
+            "active_power_kw": 0.0,
+            "voltage_v": 230.0,
+            "power_factor": 0.95,
+        },
+    )
+    assert res_drop.status_code == 200
+    assert res_drop.json()["anomalies_detected"] == 1
+
+    # 3. 192V low voltage in the same hour -> voltage_sag detected
+    res_sag = auth_client.post(
+        "/api/v1/telemetry/ingest",
+        json={
+            "meter_id": "MTR-LIVE-01",
+            "timestamp": (base_ts + timedelta(seconds=20)).isoformat(),
+            "active_power_kw": 24.0,
+            "voltage_v": 192.4,
+            "power_factor": 0.73,
+        },
+    )
+    assert res_sag.status_code == 200
+    assert res_sag.json()["anomalies_detected"] == 1
+
+    # 4. Sudden power spike (+95% capacity) in the same hour -> peak_spike detected
+    res_spike = auth_client.post(
+        "/api/v1/telemetry/ingest",
+        json={
+            "meter_id": "MTR-LIVE-01",
+            "timestamp": (base_ts + timedelta(seconds=30)).isoformat(),
+            "active_power_kw": 48.0,
+            "voltage_v": 228.1,
+            "power_factor": 0.93,
+        },
+    )
+    assert res_spike.status_code == 200
+    assert res_spike.json()["anomalies_detected"] == 1
+
+    alerts = auth_client.get(f"/api/v1/anomalies/?meter_id={meter_id}").json()
+    types = {a["anomaly_type"] for a in alerts}
+    assert {"sensor_drop", "voltage_sag", "peak_spike"}.issubset(types)
+
+    # Re-scanning via /anomalies/scan must not lose or duplicate alerts
+    scan = auth_client.post(f"/api/v1/anomalies/scan/{meter_id}")
+    assert scan.status_code == 200
+    assert len(scan.json()) == len(alerts)
+
+
+def test_live_telemetry_fresh_meter_starts_with_zero_kw_drop(auth_client):
+    """P0-1 regression: even as the very first packet on a brand-new meter, 0 kW drop is flagged."""
+    auth_client.post(
+        "/api/v1/meters/",
+        json={
+            "meter_code": "MTR-FIRST-DROP",
+            "zone_name": "Fresh Drop Zone",
+            "meter_type": "hvac",
+            "rated_capacity_kw": 60.0,
+        },
+    )
+    res = auth_client.post(
+        "/api/v1/telemetry/ingest",
+        json={
+            "meter_id": "MTR-FIRST-DROP",
+            "timestamp": "2026-12-15T14:00:00Z",
+            "active_power_kw": 0.0,
+            "voltage_v": 230.0,
+            "power_factor": 0.95,
+        },
+    )
+    assert res.status_code == 200
+    assert res.json()["anomalies_detected"] == 1

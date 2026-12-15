@@ -136,14 +136,6 @@ if APP_ENV == "production":
 if APP_ENV != "production":
     initialize_database()
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=FRONTEND_ORIGINS,
-    allow_credentials=True,
-    allow_methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization"],
-)
-
 
 @app.middleware("http")
 async def verify_browser_origin(request: Request, call_next):
@@ -162,6 +154,17 @@ async def limit_mutating_api_requests(request: Request, call_next):
         except HTTPException as error:
             return JSONResponse(status_code=error.status_code, content={"detail": error.detail})
     return await call_next(request)
+
+
+# Register CORSMiddleware outside origin/rate/body-limit middlewares so 403/413/429
+# responses still carry Access-Control-Allow-Origin for configured browser origins.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=FRONTEND_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
+)
 
 
 @app.middleware("http")

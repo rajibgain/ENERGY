@@ -145,6 +145,15 @@ def test_input_validation_rejects_whitespace_negative_readings_and_bad_schedules
     # Whitespace-only site rejected with 422
     assert auth_client.post("/api/v1/sites/", json={"name": "   ", "state": "Maharashtra"}).status_code == 422
 
+    # Empty or whitespace-only organization fields rejected with 422, valid trimmed names work
+    assert auth_client.patch("/api/v1/auth/organization", json={"name": ""}).status_code == 422
+    assert auth_client.patch("/api/v1/auth/organization", json={"name": "   "}).status_code == 422
+    assert auth_client.patch("/api/v1/auth/organization", json={"name": " A "}).status_code == 422
+    assert auth_client.patch("/api/v1/auth/organization", json={"state": "   "}).status_code == 422
+    org_ok = auth_client.patch("/api/v1/auth/organization", json={"name": "  Northstar Campus  "})
+    assert org_ok.status_code == 200
+    assert org_ok.json()["name"] == "Northstar Campus"
+
     # Invalid payment portal URL rejected with 422
     assert auth_client.patch("/api/v1/auth/organization", json={"payment_portal_url": "https://"}).status_code == 422
 

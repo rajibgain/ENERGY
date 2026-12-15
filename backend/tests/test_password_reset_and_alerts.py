@@ -94,11 +94,60 @@ def test_automated_alerts_dispatch(auth_client, db_session, test_organization, t
     db_session.add(appliance)
     db_session.commit()
 
-    # 3. Trigger alert dispatch endpoint
+    # 3. Trigger alert dispatch endpoint (SMTP unconfigured)
     res = auth_client.post("/api/v1/analytics/alerts/dispatch/")
     assert res.status_code == 200
     data = res.json()
     assert data["status"] == "completed"
+    assert data["smtp_configured"] is False
+    assert data["delivery_status"] == "smtp_not_configured"
     assert data["due_bills_found"] >= 1
+    assert data["high_gap_rooms_found"] >= 1
+    assert data["bill_alerts_sent"] == 0
+    assert data["gap_alerts_sent"] == 0
+    assert "not configured" in data["message"].lower()
     assert data["recipients_count"] >= 1
+
+
+def test_automated_alerts_dispatch_outcomes(auth_client, db_session, test_organization, test_user, monkeypatch):
+    from routers import analytics as analytics_router
+    from rate_limiter import RateLimiter
+
+    monkeypatch.setattr(analytics_router, "alert_limiter", RateLimiter(max_attempts=20, window_seconds=3600, prefix="test:alerts"))
+    monkeypatch.setattr(analytics_router, "is_smtp_configured", lambda: True)
+
+    # 1. Nothing due/wasted -> none_needed
+    res_none = auth_client.post("/api/v1/analytics/alerts/dispatch/")
+    assert res_none.status_code == 200
+    assert res_none.json()["delivery_status"] == "none_needed"
+
+    # Seed due bill
+    db_session.add(models.BillRecord(
+        organization_id=test_organization.id,
+        biller="Tata Power",
+        state="Maharashtra",
+        site="Main",
+        reference="REF-1",
+        amount=12000.0,
+        due_date=date.today() + timedelta(days=2),
+        status="due",
+        created_by_id=test_user.id,
+    ))
+    db_session.commit()
+
+    # 2. SMTP configured & delivery succeeds -> sent
+    monkeypatch.setattr(analytics_router, "send_bill_alert", lambda **kwargs: True)
+    res_ok = auth_client.post("/api/v1/analytics/alerts/dispatch/")
+    assert res_ok.status_code == 200
+    assert res_ok.json()["delivery_status"] == "sent"
+    assert res_ok.json()["bill_alerts_sent"] == 1
+    assert res_ok.json()["failed_count"] == 0
+
+    # 3. SMTP configured & delivery fails -> failed
+    monkeypatch.setattr(analytics_router, "send_bill_alert", lambda **kwargs: False)
+    res_fail = auth_client.post("/api/v1/analytics/alerts/dispatch/")
+    assert res_fail.status_code == 200
+    assert res_fail.json()["delivery_status"] == "failed"
+    assert res_fail.json()["bill_alerts_sent"] == 0
+    assert res_fail.json()["failed_count"] == 1
 

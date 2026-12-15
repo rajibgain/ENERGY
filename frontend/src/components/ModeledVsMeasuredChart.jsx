@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Legend, CartesianGrid
 } from 'recharts';
@@ -10,6 +10,15 @@ export default function ModeledVsMeasuredChart({ summary, onRefresh, isDemo, can
   const [file, setFile] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [feedback, setFeedback] = useState(null);
+
+  useEffect(() => {
+    if (!uploadModal) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape' && !uploading) setUploadModal(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [uploadModal, uploading]);
 
   const data = summary?.monthly_data || [];
   const hasData = data.some((d) => d.measured_kwh > 0);
@@ -134,8 +143,8 @@ export default function ModeledVsMeasuredChart({ summary, onRefresh, isDemo, can
       )}
 
       {uploadModal && (
-        <div className="ss-modal-backdrop" onClick={() => setUploadModal(false)}>
-          <div className="ss-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="ss-modal-backdrop" onClick={() => !uploading && setUploadModal(false)}>
+          <div className="ss-modal" role="dialog" aria-modal="true" aria-label="Upload Past Meter Readings" onClick={(e) => e.stopPropagation()}>
             <div className="ss-modal-head">
               <h3>Upload Past Meter Readings (CSV)</h3>
               <button className="ss-modal-close" onClick={() => setUploadModal(false)}>✕</button>

@@ -32,7 +32,7 @@ SyncSpace connects these dots:
 4. **Detects Anomalies & Forecasts:** Identifies monthly electricity bills that surge >20% above the rolling average and uses local linear regression to forecast next month's consumption and costs.
 5. **Benchmarks Against Indian Standards:** Real-time compliance checking against statutory **ECBC 2017** and indicative **BEE** energy performance baselines.
 
-> **CRITICAL ARCHITECTURAL BOUNDARY:** SyncSpace deliberately has **NO live IoT hardware dependencies** (no microcontrollers, ESP32, or raw socket listeners). All real-world interval data is handled via clean, standard CSV uploads so that any organization can use it immediately without expensive IoT hardware.
+> **ARCHITECTURAL BOUNDARY:** SyncSpace requires **no physical IoT hardware** to operate. Historical interval comparisons work via structured CSV uploads, while the Smart Meters & Alerts module (`SmartGridLab.jsx`) also supports optional REST JSON telemetry streaming (`POST /api/v1/telemetry/ingest`) and synthetic telemetry simulation (`telemetry_simulator.py`).
 
 ---
 
@@ -45,10 +45,10 @@ SyncSpace connects these dots:
 - **Default Database:** SQLite (`backend/syncspace.db`) for easy zero-setup local dev; PostgreSQL supported out of the box
 - **Caching & Rate Limiting:** Redis-backed sliding-window limiter (mandatory in production, transparent in-memory fallback for local development)
 - **Email Service:** Transactional SMTP mailer (`smtplib`) for team invites, password resets, and automated alerts
-- **Testing:** Pytest with AnyIO (25 automated unit and integration tests, 0 warnings)
+- **Testing:** Pytest with AnyIO (**48 automated backend tests** across 12 test modules) plus `node --test` (6 frontend unit tests)
 
 ### Frontend
-- **Framework:** React 18 with Vite 8 (JavaScript + JSX)
+- **Framework:** React 19 with Vite 8 (JavaScript + JSX)
 - **Styling:** Tailwind CSS + custom CSS design system (`experience.css`)
 - **Visualizations:** Recharts (accessible SVG charts) + Lucide React icons
 - **Maps:** Leaflet & OpenStreetMap
@@ -60,8 +60,10 @@ SyncSpace connects these dots:
 
 | Feature | Where It Lives | What It Does |
 |---|---|---|
-| **What-If Simulator** | `WhatIfSimulator.jsx` | Client-side interactive sliders testing schedule cuts, LED swaps, and AC setpoint adjustments, calculating ₹/day saved, emissions abated, and payback period. |
-| **Rooftop Solar Tool** | `SolarEstimator.jsx` | Calibrated to Kolkata/Eastern India insolation (4.5–5.0 kWh/kWp/day) estimating optimal system kWp, daily generation, and bill offset from roof area. |
+| **What-If Simulator** | `ScenarioTools.jsx` | Client-side interactive sliders testing schedule cuts, LED swaps, and AC setpoint adjustments, calculating ₹/day saved, emissions abated, and payback period. |
+| **Rooftop Solar Tool** | `ScenarioTools.jsx` | Calibrated to Kolkata/Eastern India insolation (4.5–5.0 kWh/kWp/day) estimating optimal system kWp, daily generation, and bill offset from roof area. |
+| **Smart Grid ML & Alerts** | `SmartGridLab.jsx` & `smart_grid.py` | Smart meter registry, 14-day synthetic/CSV/REST telemetry ingestion, Ridge/XGBoost/MLP short-term load forecasting, hybrid 3-sigma + Isolation Forest anomaly detection, ToU tariff slabs, and ReportLab PDF/CSV audit exports. |
+| **Onboarding & Guide** | `OnboardingTutorial.jsx` | Interactive 8-step guided page tour, setup checklist, and plain-English glossary for first-time users. |
 | **Appliance Library** | `seed_appliances.py` | 16 pre-populated Indian commercial appliance presets (e.g. 1.5T 3-Star AC, BLDC fans, LED panels, PCs) with default watts, load factors, and standby watts. |
 | **Schedule Integrity** | `services.py` & `sync.py` | Unique DB constraint `uq_schedule_slot` plus minute-by-minute interval collision detection (`find_overlapping_schedule`) that rejects schedule overlaps with HTTP 409 Conflict. |
 | **Modeled vs. Measured** | `ModeledVsMeasuredChart.jsx` | Recharts dual-series visualization comparing theoretical schedule demand against uploaded interval meter CSV traces. |
@@ -129,7 +131,7 @@ cd ENERGY
    ```
 
 7. Verify the backend is online:
-   - Health check: Open [http://127.0.0.1:8000/](http://127.0.0.1:8000/) in your browser (should return `{"status": "ok", "app": "SyncSpace"}`).
+   - Health check: Open [http://127.0.0.1:8000/](http://127.0.0.1:8000/) in your browser (returns `{"message": "SyncSpace AI Backend is running!", "status": "success"}`).
    - Interactive Swagger API docs: Open [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
 
 ---
@@ -169,40 +171,11 @@ cd backend
 ```
 
 **Expected output:**
+Running `.\.venv\Scripts\python.exe -m pytest -v` executes **48 automated backend tests** across all 12 test files (`test_api_endpoints.py`, `test_audit_regressions.py`, `test_data_isolation.py`, `test_energy_calculations.py`, `test_migrations_compatibility.py`, `test_password_reset_and_alerts.py`, `test_rbac_permissions.py`, `test_redis_ratelimit_and_forecast_edge_cases.py`, `test_schedule_overlap_and_csv.py`, `test_security_hardening.py`, `test_smart_grid_ml.py`, `test_tasks_and_analytics.py`):
 ```text
-============================= test session starts =============================
-platform win32 -- Python 3.14.7, pytest-9.2.0, AnyIO-4.15.1
-collected 25 items
-
-tests/test_api_endpoints.py::test_get_appliance_templates PASSED         [  4%]
-tests/test_api_endpoints.py::test_create_room_and_deduplicate_schedules PASSED [  8%]
-tests/test_api_endpoints.py::test_meter_data_csv_upload_and_summary PASSED [ 12%]
-tests/test_data_isolation.py::test_organization_data_isolation PASSED    [ 16%]
-tests/test_energy_calculations.py::test_required_exact_energy_calculation PASSED [ 20%]
-tests/test_energy_calculations.py::test_energy_with_load_factor_and_standby PASSED [ 24%]
-tests/test_energy_calculations.py::test_schedule_overlapping_merge PASSED [ 28%]
-tests/test_energy_calculations.py::test_time_of_use_blended_tariff PASSED [ 32%]
-tests/test_migrations_compatibility.py::test_alembic_configuration_and_head_revision PASSED [ 36%]
-tests/test_migrations_compatibility.py::test_database_schema_and_constraints_integrity PASSED [ 40%]
-tests/test_password_reset_and_alerts.py::test_password_reset_flow PASSED [ 44%]
-tests/test_password_reset_and_alerts.py::test_automated_alerts_dispatch PASSED [ 48%]
-tests/test_rbac_permissions.py::test_rbac_staff_role_restrictions PASSED [ 52%]
-tests/test_rbac_permissions.py::test_rbac_manager_role_capabilities_and_limits PASSED [ 56%]
-tests/test_rbac_permissions.py::test_rbac_admin_vs_owner_invitation_restrictions PASSED [ 60%]
-tests/test_redis_ratelimit_and_forecast_edge_cases.py::test_production_redis_mandatory_enforcement PASSED [ 64%]
-tests/test_redis_ratelimit_and_forecast_edge_cases.py::test_in_memory_ratelimit_sliding_window PASSED [ 68%]
-tests/test_redis_ratelimit_and_forecast_edge_cases.py::test_forecasting_edge_cases PASSED [ 72%]
-tests/test_schedule_overlap_and_csv.py::test_schedule_overlap_rejection PASSED [ 76%]
-tests/test_schedule_overlap_and_csv.py::test_batch_schedule_csv_overlap_and_malformed_input PASSED [ 80%]
-tests/test_schedule_overlap_and_csv.py::test_malformed_csv_error_handling PASSED [ 84%]
-tests/test_tasks_and_analytics.py::test_audit_task_crud_and_verified_savings PASSED [ 88%]
-tests/test_tasks_and_analytics.py::test_bill_trends_anomaly_detection PASSED [ 92%]
-tests/test_tasks_and_analytics.py::test_bill_forecasting PASSED          [ 96%]
-tests/test_tasks_and_analytics.py::test_ecbc_bee_benchmarking PASSED     [100%]
-
-============================= 25 passed in 4.24s ==============================
+============================= 48 passed in ~12s ==============================
 ```
-*(Notice: **25 passed, 0 failed, 0 warnings**)*
+*(In `frontend/`, run `npm test` for 6 unit tests, `npm run lint` for `oxlint`, and `npm run build` for Vite bundling.)*
 
 ---
 
@@ -351,7 +324,7 @@ Copy `backend/.env.example` to `backend/.env` to configure server settings:
 | `SMTP_USER` | `user@example.com` | SMTP username. |
 | `SMTP_PASSWORD` | `secret` | SMTP password. |
 | `OPENAI_API_KEY` | `sk-...` | Optional API key to enable the AI Energy Advisor. |
-| `OPENAI_MODEL` | `gpt-6-luna` | OpenAI model ID. |
+| `OPENAI_MODEL` | `gpt-4o-mini` | OpenAI model ID. |
 
 ---
 

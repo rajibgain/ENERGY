@@ -155,7 +155,7 @@ export default function EnergyWorkspace({
   onCreateSite, onUpdateSite, onUploadSchematic, onClearSchematic, onMoveRoom,
   isOnline, isDemo, isNewSignup = false, refreshing, lastUpdated, dataError, onRefresh,
   organization, onOrganizationChange, user, role, onLogout,
-  applianceTemplates = [], meterSummary = null, tasks = [], billTrends = [], forecast = null
+  applianceTemplates = [], meterSummary = null, tasks = [], setTasks, billTrends = [], forecast = null
 }) {
   const canManageWorkspace = role === 'owner' || role === 'admin';
   const canManageFacilities = role !== 'staff';
@@ -637,15 +637,22 @@ export default function EnergyWorkspace({
 
   const triggerAlertsDispatch = async () => {
     if (isDemo) {
-      setToast('Email alerts are disabled in demo mode.');
+      setToast({ text: 'Email reminders are disabled in demo mode.', isError: true });
       return;
     }
     setAlertsBusy(true);
     try {
       const result = await dispatchAlerts();
-      setToast(result?.message || 'Alert scan completed.');
+      const status = result?.delivery_status;
+      if (status === 'smtp_not_configured' || status === 'failed' || status === 'partial_failure') {
+        setToast({ text: result.message || 'Alert emails could not be delivered.', isError: true });
+      } else if (status === 'none_needed') {
+        setToast({ text: result.message || 'No due bills or high-waste rooms needed alerts; 0 emails sent.', isError: false });
+      } else {
+        setToast({ text: result?.message || `Sent ${(result?.bill_alerts_sent || 0) + (result?.gap_alerts_sent || 0)} email alert(s).`, isError: false });
+      }
     } catch (error) {
-      setToast(errorMessage(error, 'Could not dispatch alerts.'));
+      setToast({ text: errorMessage(error, 'Could not dispatch alerts.'), isError: true });
     } finally {
       setAlertsBusy(false);
     }
@@ -700,6 +707,7 @@ export default function EnergyWorkspace({
       setBillRecords((current) => [created, ...current]);
       setNewBill({ biller: '', providerKey: '', customBiller: '', state: organization.state || 'Maharashtra', site: '', reference: '', amount: '', dueDate: '' });
       setBillModal('');
+      if (!isDemo) await onRefresh();
       setToast('Bill record added to this organization’s ledger.');
     } catch (error) {
       setToast(errorMessage(error, 'Could not add this bill record.'));
@@ -720,6 +728,7 @@ export default function EnergyWorkspace({
       setBillModal('');
       setEditingBill(null);
       setPaymentReference('');
+      if (!isDemo) await onRefresh();
       setToast('Payment record updated. SyncSpace did not initiate the payment.');
     } catch (error) {
       setToast(errorMessage(error, 'Could not save this payment record.'));
@@ -731,6 +740,7 @@ export default function EnergyWorkspace({
     try {
       const updated = isDemo ? { ...bill, status: 'void' } : await archiveBillRecord(bill.id);
       setBillRecords((current) => current.map((item) => item.id === bill.id ? updated : item));
+      if (!isDemo) await onRefresh();
       setToast('Bill record archived.');
     } catch (error) {
       setToast(errorMessage(error, 'Could not archive this bill record.'));
@@ -1011,6 +1021,7 @@ export default function EnergyWorkspace({
 
           <TaskManager
             tasks={tasks}
+            setTasks={setTasks}
             rooms={rooms}
             organization={organization}
             onRefresh={onRefresh}
@@ -1393,7 +1404,21 @@ export default function EnergyWorkspace({
         </section>
       </div>}
 
-      {toast && <div className="ss-toast" role="status"><Check size={15} />{toast}<button aria-label="Dismiss message" onClick={() => setToast('')}><X size={13} /></button></div>}
+      {toast && (() => {
+        const toastText = typeof toast === 'string' ? toast : toast.text;
+        const isErrorToast = typeof toast === 'object' && Boolean(toast.isError);
+        return (
+          <div
+            className="ss-toast"
+            role={isErrorToast ? 'alert' : 'status'}
+            style={isErrorToast ? { background: '#7f1d1d', borderColor: '#fca5a5', color: '#fef2f2' } : undefined}
+          >
+            {isErrorToast ? <X size={15} /> : <Check size={15} />}
+            {toastText}
+            <button aria-label="Dismiss message" onClick={() => setToast('')}><X size={13} /></button>
+          </div>
+        );
+      })()}
       {benchmarkingRoom && (
         <Suspense fallback={null}>
           <ZoneBenchmarkingModal

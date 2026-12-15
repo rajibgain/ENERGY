@@ -154,3 +154,18 @@ def test_production_requires_explicit_database_url():
     )
     assert result.returncode != 0
     assert "DATABASE_URL must be configured in production" in result.stderr
+
+
+def test_cors_headers_present_on_rate_limited_response(client, monkeypatch):
+    import main as main_module
+
+    monkeypatch.setattr(
+        main_module,
+        "mutation_limiter",
+        RateLimiter(max_attempts=1, window_seconds=60, prefix="test:cors-rl"),
+    )
+    headers = {"Origin": "http://127.0.0.1:5173"}
+    client.post("/api/v1/auth/forgot-password", json={"email": "a@example.com"}, headers=headers)
+    limited = client.post("/api/v1/auth/forgot-password", json={"email": "a@example.com"}, headers=headers)
+    assert limited.status_code == 429
+    assert limited.headers.get("access-control-allow-origin") == "http://127.0.0.1:5173"

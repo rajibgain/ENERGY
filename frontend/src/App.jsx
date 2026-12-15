@@ -332,6 +332,7 @@ export default function App() {
       applianceTemplates={applianceTemplates}
       meterSummary={meterSummary}
       tasks={tasks}
+      setTasks={setTasks}
       billTrends={billTrends}
       forecast={forecast}
       isOnline={isOnline}

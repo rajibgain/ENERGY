@@ -11,7 +11,7 @@ import schemas
 import services
 from auth_security import AuthContext, require_roles
 from database import get_db
-from email_service import send_bill_alert, send_energy_gap_alert
+from email_service import is_smtp_configured, send_bill_alert, send_energy_gap_alert
 from rate_limiter import alert_limiter
 
 router = APIRouter(prefix="/api/v1", tags=["Analytics, Tasks & Benchmarks"])
@@ -494,16 +494,9 @@ def dispatch_automated_alerts(
         .all()
     )
     bill_alerts_sent = 0
-    for bill in due_bills:
-        for recipient in recipients:
-            if send_bill_alert(
-                to=recipient,
-                org_name=org.name,
-                biller=bill.biller,
-                amount=bill.amount,
-                due_date=bill.due_date.strftime("%Y-%m-%d"),
-            ):
-                bill_alerts_sent += 1
+    gap_alerts_sent = 0
+    failed_count = 0
+    smtp_ready = is_smtp_configured()
 
     rooms = (
         db.query(models.Room)
@@ -511,7 +504,7 @@ def dispatch_automated_alerts(
         .filter(models.Room.organization_id == org.id)
         .all()
     )
-    gap_alerts_sent = 0
+    high_gap_rooms = []
     for room in rooms:
         analysis = services.calculate_room_waste(
             room=room,
@@ -521,20 +514,64 @@ def dispatch_automated_alerts(
         )
         waste_kwh = analysis.get("wasted_energy_kwh", 0.0)
         if waste_kwh >= 50.0:
+            high_gap_rooms.append((room, waste_kwh, analysis.get("financial_loss_inr", 0)))
+
+    if smtp_ready:
+        for bill in due_bills:
+            for recipient in recipients:
+                if send_bill_alert(
+                    to=recipient,
+                    org_name=org.name,
+                    biller=bill.biller,
+                    amount=bill.amount,
+                    due_date=bill.due_date.strftime("%Y-%m-%d"),
+                ):
+                    bill_alerts_sent += 1
+                else:
+                    failed_count += 1
+
+        for room, waste_kwh, daily_loss in high_gap_rooms:
             for recipient in recipients:
                 if send_energy_gap_alert(
                     to=recipient,
                     org_name=org.name,
                     room_name=room.name,
                     waste_kwh=waste_kwh,
-                    daily_loss=analysis.get("financial_loss_inr", 0),
+                    daily_loss=daily_loss,
                 ):
                     gap_alerts_sent += 1
+                else:
+                    failed_count += 1
+
+    sent_total = bill_alerts_sent + gap_alerts_sent
+    if not smtp_ready:
+        delivery_status = "smtp_not_configured"
+        message = (
+            f"Found {len(due_bills)} due bill(s) and {len(high_gap_rooms)} high-waste room(s), "
+            "but SMTP is not configured on the server so no emails were sent."
+        )
+    elif len(due_bills) == 0 and len(high_gap_rooms) == 0:
+        delivery_status = "none_needed"
+        message = "No bills due within 7 days or high-waste rooms (>=50 kWh/day) found; 0 emails sent."
+    elif sent_total > 0 and failed_count == 0:
+        delivery_status = "sent"
+        message = f"Sent {sent_total} email alert(s) to {len(recipients)} workspace admin(s)."
+    elif sent_total > 0:
+        delivery_status = "partial_failure"
+        message = f"Sent {sent_total} email alert(s), but {failed_count} failed to deliver."
+    else:
+        delivery_status = "failed"
+        message = "Failed to send alert emails. Check SMTP credentials and mail server connectivity."
 
     return {
         "status": "completed",
+        "smtp_configured": smtp_ready,
+        "delivery_status": delivery_status,
+        "message": message,
         "recipients_count": len(recipients),
         "due_bills_found": len(due_bills),
+        "high_gap_rooms_found": len(high_gap_rooms),
         "bill_alerts_sent": bill_alerts_sent,
         "gap_alerts_sent": gap_alerts_sent,
+        "failed_count": failed_count,
     }

@@ -237,6 +237,18 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDemo]);
 
+  useEffect(() => {
+    if (!meterModal && !resolveTarget && !slabModal) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key !== 'Escape' || busy) return;
+      if (meterModal) setMeterModal(false);
+      if (resolveTarget) setResolveTarget(null);
+      if (slabModal) setSlabModal(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [meterModal, resolveTarget, slabModal, busy]);
+
   const handleSelectMeter = async (nextId) => {
     const numId = Number(nextId);
     setSelectedMeterId(numId);
@@ -1010,7 +1022,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                 <div className="ss-sg-subcard">
                   <div className="ss-sg-subhead">
                     <h3>Forecast Methods Compared</h3>
-                    <small>SyncSpace tests 3 prediction methods automatically and selects the most accurate one (lowest error % wins).</small>
+                    <small>SyncSpace tests 3 prediction methods automatically and selects the most accurate one (lowest typical diff kW / RMSE wins).</small>
                   </div>
                   {(!forecastData?.models || forecastData.models.length === 0) ? (
                     <p className="ss-sg-muted">No forecasts run yet. Load 14-day sample readings and click &ldquo;Predict &amp; Scan&rdquo;.</p>
