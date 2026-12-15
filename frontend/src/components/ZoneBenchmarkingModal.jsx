@@ -113,8 +113,8 @@ export default function ZoneBenchmarkingModal({ room, organization, onClose, isD
       <div className="ss-modal" role="dialog" aria-modal="true" aria-label="Room Efficiency Score" style={{ maxWidth: '580px' }} onClick={(e) => e.stopPropagation()}>
         <div className="ss-modal-head">
           <div>
-            <span style={{ fontSize: '10px', color: '#798076', letterSpacing: '0.12em', textTransform: 'uppercase' }}>
-              ROOM EFFICIENCY CHECK
+            <span style={{ fontSize: '12px', color: '#475569', fontWeight: 600 }}>
+              Room Efficiency Check
             </span>
             <h3 style={{ margin: '2px 0 0' }}>{room.name} — Efficiency Score</h3>
           </div>
@@ -144,7 +144,7 @@ export default function ZoneBenchmarkingModal({ room, organization, onClose, isD
             </select>
           </label>
           <div style={{ gridColumn: 'span 2', display: 'flex', justifyContent: 'flex-end' }}>
-            <button type="submit" className="ss-btn-subtle" style={{ fontSize: '11px' }}>
+            <button type="submit" className="ss-btn-subtle">
               Update Efficiency Score
             </button>
           </div>
@@ -170,8 +170,8 @@ export default function ZoneBenchmarkingModal({ room, organization, onClose, isD
               border: `1px solid ${data.rating === 'efficient' ? '#bce59e' : data.rating === 'standard' ? '#f6df9d' : '#f8c7b8'}`,
             }}>
               <div>
-                <small style={{ color: '#566055', textTransform: 'uppercase', fontSize: '10px', letterSpacing: '0.08em' }}>
-                  Your Room’s Yearly Use per m²
+                <small style={{ color: '#475569', fontSize: '12px', fontWeight: 600 }}>
+                  Yearly Energy Use per m²
                 </small>
                 <div style={{ fontSize: '24px', fontWeight: 700, color: '#19362a', marginTop: '2px' }}>
                   {data.epi_kwh_sqm_year} <span style={{ fontSize: '12px', fontWeight: 400 }}>units/m²/yr</span>
@@ -182,7 +182,7 @@ export default function ZoneBenchmarkingModal({ room, organization, onClose, isD
               </div>
 
               <div>
-                <small style={{ color: '#566055', textTransform: 'uppercase', fontSize: '10px', letterSpacing: '0.08em' }}>
+                <small style={{ color: '#475569', fontSize: '12px', fontWeight: 600 }}>
                   India Standard Target
                 </small>
                 <div style={{ fontSize: '24px', fontWeight: 700, color: '#4a5b48', marginTop: '2px' }}>
@@ -203,13 +203,12 @@ export default function ZoneBenchmarkingModal({ room, organization, onClose, isD
                   </span>
                   <span style={{
                     display: 'inline-block',
-                    padding: '2px 8px',
-                    borderRadius: '10px',
-                    fontSize: '10px',
+                    padding: '3px 9px',
+                    borderRadius: '999px',
+                    fontSize: '11.5px',
                     fontWeight: 600,
-                    textTransform: 'uppercase',
-                    background: data.benchmark_type === 'statutory_code' ? '#19362a' : '#4a5b48',
-                    color: '#f0f9e8',
+                    background: data.benchmark_type === 'statutory_code' ? '#133529' : '#475569',
+                    color: '#ffffff',
                   }}>
                     {data.benchmark_type === 'statutory_code' ? 'Official Building Code' : 'Room Guideline'}
                   </span>
@@ -229,7 +228,7 @@ export default function ZoneBenchmarkingModal({ room, organization, onClose, isD
                   <BookOpen size={13} />
                   <span>Reference Standard ({data.benchmark_year})</span>
                 </div>
-                <span style={{ fontSize: '10px', color: '#798076', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                <span style={{ fontSize: '12px', color: '#475569', fontWeight: 500 }}>
                   {data.climate_zone || 'India Standard'}
                 </span>
               </div>

@@ -218,24 +218,27 @@ export default function AuthScreen({ onAuthenticated, onDemo }) {
 
   return (
     <main className="ss-auth-page">
-      <section className="ss-auth-showcase" aria-label="SyncSpace energy intelligence">
-        <div className="ss-auth-showcase-grain" />
-        <a className="ss-auth-brand" href={import.meta.env.BASE_URL} aria-label="SyncSpace home"><span className="ss-auth-brand-mark"><Zap size={17} fill="currentColor" /></span><span><strong>syncspace</strong><small>Simple energy tracking</small></span></a>
+      <section className="ss-auth-showcase" aria-label="SyncSpace energy operations platform">
+        <a className="ss-auth-brand" href={import.meta.env.BASE_URL} aria-label="SyncSpace home"><span className="ss-auth-brand-mark"><Zap size={17} fill="currentColor" /></span><span><strong>SyncSpace</strong><small>Enterprise Energy Management</small></span></a>
         <div className="ss-auth-story">
-          <span className="ss-auth-kicker"><i /> EASY ELECTRICITY MANAGEMENT</span>
-          <h1>See where power goes,<br />save <em>every day.</em></h1>
-          <p>Track electricity across your buildings and rooms, spot hidden waste, and lower your monthly bills—no technical background needed.</p>
+          <span className="ss-auth-kicker"><i /> Facility Energy Operations</span>
+          <h1>Operational energy intelligence for every building.</h1>
+          <p>Monitor room schedules, audit electricity waste, reconcile utility statements, and manage smart meter alerts in one workspace.</p>
+          <ul className="ss-auth-feature-list">
+            <li><Check size={15} /><span>Schedule-based idle waste modeling and room benchmarking</span></li>
+            <li><Check size={15} /><span>Smart meter forecasting, voltage sag, and fault alerts</span></li>
+            <li><Check size={15} /><span>Utility bill tracking, anomaly detection, and savings verification</span></li>
+          </ul>
         </div>
-        <div className="ss-auth-showcase-bottom"><span><Leaf size={14} /> Built for the places that power your work</span><span>01 — INDIA</span></div>
+        <div className="ss-auth-showcase-bottom"><span><Leaf size={14} /> Built for facility managers and operations teams</span><span>India Multi-State Utility Ready</span></div>
       </section>
 
       <section className="ss-auth-panel">
-        <div className="ss-auth-mobile-brand"><span className="ss-auth-brand-mark"><Zap size={16} fill="currentColor" /></span><strong>syncspace</strong></div>
+        <div className="ss-auth-mobile-brand"><span className="ss-auth-brand-mark"><Zap size={16} fill="currentColor" /></span><strong>SyncSpace</strong></div>
         <div className="ss-auth-card">
-          <div className="ss-auth-card-mark"><span><Building2 size={17} /></span><i><Sparkles size={12} /></i></div>
-          <div className="ss-auth-eyebrow"><span className="ss-auth-live-dot" /> {inviteToken ? 'TEAM INVITATION' : isPasswordReset ? 'PASSWORD RESET' : isRecoveryRequest ? 'ACCOUNT RECOVERY' : 'YOUR ENERGY ACCOUNT'}</div>
-          <h2>{inviteToken ? <>Join your<br /><em>team.</em></> : isPasswordReset ? <>Choose a<br /><em>new password.</em></> : isRecoveryRequest ? <>Recover your<br /><em>account.</em></> : isSignup ? <>Set up<br /><em>your account.</em></> : <>Welcome<br /><em>back.</em></>}</h2>
-          <p className="ss-auth-intro">{inviteToken ? 'Enter a password to join your team’s workspace. If you already have an account, use your existing password.' : isPasswordReset ? 'Choose a strong password for your account. This link works once.' : isRecoveryRequest ? 'Enter your email address. If it is registered, we will send a reset link.' : isSignup ? 'Create your account and organization—a quick interactive tutorial will guide you through everything once you sign in.' : 'Sign in to view your buildings, rooms, and electricity bills.'}</p>
+          <div className="ss-auth-eyebrow"><span className="ss-auth-live-dot" /> {inviteToken ? 'Team Invitation' : isPasswordReset ? 'Password Reset' : isRecoveryRequest ? 'Account Recovery' : 'Workspace Access'}</div>
+          <h2>{inviteToken ? 'Join your team' : isPasswordReset ? 'Set a new password' : isRecoveryRequest ? 'Recover your account' : isSignup ? 'Create workspace account' : 'Sign in to SyncSpace'}</h2>
+          <p className="ss-auth-intro">{inviteToken ? 'Create a password to join your team workspace. If you already have an account, sign in with your existing password.' : isPasswordReset ? 'Choose a strong password for your account. This reset link works once.' : isRecoveryRequest ? 'Enter your registered email address to receive password reset instructions.' : isSignup ? 'Set up your organization workspace. A guided onboarding checklist is available right after sign-in.' : 'Access your organization’s buildings, meters, and utility ledger.'}</p>
 
           {!inviteToken && !resetToken && !isRecoveryRequest && <div className="ss-auth-tabs" role="tablist" aria-label="Account access">
             <button type="button" role="tab" aria-selected={!isSignup} className={!isSignup ? 'is-active' : ''} onClick={() => changeMode('login')}>Sign in</button>
@@ -243,21 +246,21 @@ export default function AuthScreen({ onAuthenticated, onDemo }) {
           </div>}
 
           <form className="ss-auth-form" onSubmit={submit}>
-            {isSignup && <label className="ss-auth-field"><span>YOUR NAME</span><div className="ss-auth-input"><Building2 size={15} /><input autoComplete="name" value={form.full_name} onChange={update('full_name')} placeholder="Full name" required minLength="2" maxLength="120" /></div></label>}
-            {!isPasswordReset && <label className="ss-auth-field"><span>WORK EMAIL</span><div className="ss-auth-input"><Mail size={15} /><input type="email" autoComplete="email" value={form.email} onChange={update('email')} placeholder="you@organization.com" required maxLength="254" /></div></label>}
-            {!isRecoveryRequest && <label className="ss-auth-field"><span>{isPasswordReset ? 'NEW PASSWORD' : isSignup && !inviteToken ? 'CREATE PASSWORD' : 'PASSWORD'}</span><div className="ss-auth-input"><LockKeyhole size={15} /><input type={showPassword ? 'text' : 'password'} autoComplete={isSignup || isPasswordReset ? 'new-password' : 'current-password'} value={form.password} onChange={update('password')} placeholder={isSignup && !inviteToken ? 'Create a strong password' : isPasswordReset ? 'Create a new strong password' : 'Enter your password'} required minLength={(isSignup && !inviteToken) || isPasswordReset ? 12 : 1} maxLength="128" /> <button type="button" className="ss-auth-password-toggle" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? <EyeOff size={15} /> : <Eye size={15} />}</button></div>
+            {isSignup && <label className="ss-auth-field"><span>Full Name</span><div className="ss-auth-input"><Building2 size={15} /><input autoComplete="name" value={form.full_name} onChange={update('full_name')} placeholder="Full name" required minLength="2" maxLength="120" /></div></label>}
+            {!isPasswordReset && <label className="ss-auth-field"><span>Work Email</span><div className="ss-auth-input"><Mail size={15} /><input type="email" autoComplete="email" value={form.email} onChange={update('email')} placeholder="you@organization.com" required maxLength="254" /></div></label>}
+            {!isRecoveryRequest && <label className="ss-auth-field"><span>{isPasswordReset ? 'New Password' : isSignup && !inviteToken ? 'Create Password' : 'Password'}</span><div className="ss-auth-input"><LockKeyhole size={15} /><input type={showPassword ? 'text' : 'password'} autoComplete={isSignup || isPasswordReset ? 'new-password' : 'current-password'} value={form.password} onChange={update('password')} placeholder={isSignup && !inviteToken ? 'Create a strong password' : isPasswordReset ? 'Create a new strong password' : 'Enter your password'} required minLength={(isSignup && !inviteToken) || isPasswordReset ? 12 : 1} maxLength="128" /> <button type="button" className="ss-auth-password-toggle" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? <EyeOff size={15} /> : <Eye size={15} />}</button></div>
               {(isSignup && !inviteToken || isPasswordReset) && <div className="ss-password-strength">
                 <div className="ss-password-strength-heading"><span>Password strength</span><strong data-strength={passwordScore}>{passwordStrength}</strong></div>
                 <div className="ss-password-meter" role="progressbar" aria-label="Password strength" aria-valuemin="0" aria-valuemax="5" aria-valuenow={passwordScore}><span className="ss-password-meter-fill" style={{ width: `${passwordScore * 20}%` }} /></div>
                 <div className="ss-password-rules">{passwordRequirements.map((requirement) => <span key={requirement.label} className={requirement.met ? 'is-met' : ''}><Check size={11} />{requirement.label}</span>)}</div>
               </div>}
             </label>}
-            {(isSignup || isPasswordReset) && <label className="ss-auth-field"><span>RE-ENTER PASSWORD</span><div className="ss-auth-input"><LockKeyhole size={15} /><input type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Enter the same password again" required maxLength="128" /></div>{confirmPassword && !passwordConfirmationMatches && <small className="ss-password-mismatch">Passwords do not match yet.</small>}</label>}
+            {(isSignup || isPasswordReset) && <label className="ss-auth-field"><span>Confirm Password</span><div className="ss-auth-input"><LockKeyhole size={15} /><input type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Enter the same password again" required maxLength="128" /></div>{confirmPassword && !passwordConfirmationMatches && <small className="ss-password-mismatch">Passwords do not match yet.</small>}</label>}
             {isSignup && !inviteToken && <>
-              <label className="ss-auth-field"><span>ORGANIZATION NAME</span><div className="ss-auth-input"><Building2 size={15} /><input value={form.organization_name} onChange={update('organization_name')} placeholder="Company, campus, firm or site group" required minLength="2" maxLength="120" /></div></label>
+              <label className="ss-auth-field"><span>Organization Name</span><div className="ss-auth-input"><Building2 size={15} /><input value={form.organization_name} onChange={update('organization_name')} placeholder="Company, campus, firm or site group" required minLength="2" maxLength="120" /></div></label>
               <div className="ss-auth-form-row">
-                <label className="ss-auth-field"><span>ORGANIZATION TYPE</span><select value={form.organization_type} onChange={update('organization_type')}>{ORGANIZATION_TYPES.map((type) => <option key={type}>{type}</option>)}</select></label>
-                <label className="ss-auth-field"><span>PRIMARY STATE / UT</span><select value={form.state} onChange={update('state')}>{INDIAN_STATES.map((state) => <option key={state}>{state}</option>)}</select></label>
+                <label className="ss-auth-field"><span>Organization Type</span><select value={form.organization_type} onChange={update('organization_type')}>{ORGANIZATION_TYPES.map((type) => <option key={type}>{type}</option>)}</select></label>
+                <label className="ss-auth-field"><span>Primary State / UT</span><select value={form.state} onChange={update('state')}>{INDIAN_STATES.map((state) => <option key={state}>{state}</option>)}</select></label>
               </div>
             </>}
             {error && <div className="ss-auth-error" role="alert">{error}</div>}

@@ -222,12 +222,12 @@ export default function PortfolioMap({
   return (
     <>
       <section id="locations" data-section className="ss-locations-section">
-        <div className="ss-section-caption"><span>YOUR ORGANIZATION · LOCATIONS</span><span>{String(sites.length).padStart(2, '0')} SITES</span></div>
+        <div className="ss-section-caption"><span>Facility Portfolio &amp; Sites</span><span>{sites.length} {sites.length === 1 ? 'site' : 'sites'}</span></div>
         <div className="ss-locations-heading">
           <div>
-            <div className="ss-kicker"><span className="ss-kicker-dot" /> BUILDINGS &amp; FLOOR PLANS</div>
-            <h2>Every building,<br /><em>on the map.</em></h2>
-            <p>Pick a building below to see its map pin, floors, rooms, and appliances.</p>
+            <div className="ss-kicker"><span className="ss-kicker-dot" /> Buildings &amp; Floor Plans</div>
+            <h2>Buildings &amp; Site Map</h2>
+            <p>Select a facility below to view its geographic coordinates, blocks, rooms, and connected equipment.</p>
           </div>
           {canManage && <button className="ss-button ss-button-primary" onClick={() => openSiteModal()}><Plus size={15} /> Add building</button>}
         </div>
@@ -258,7 +258,7 @@ export default function PortfolioMap({
 
         {selectedSite && <div className="ss-building-view">
           <div className="ss-building-view-head">
-            <div><div className="ss-kicker"><span className="ss-kicker-dot" /> {selectedSite.name.toUpperCase()}</div><h3>Blocks & rooms</h3><p>{siteRooms.length} monitored spaces · Select a room to see equipment and schedules.</p></div>
+            <div><div className="ss-kicker"><span className="ss-kicker-dot" /> {selectedSite.name}</div><h3>Blocks &amp; Rooms</h3><p>{siteRooms.length} monitored spaces · Select a room to inspect appliances and operating hours.</p></div>
             {canManage && <><input ref={fileInput} type="file" className="ss-hidden-input" accept=".png,.jpg,.jpeg,.webp,.pdf,image/png,image/jpeg,image/webp,application/pdf" onChange={(event) => uploadSchematic(event.target.files?.[0])} /><button className="ss-button ss-button-quiet" disabled={uploadBusy} onClick={() => fileInput.current?.click()}>{uploadBusy ? <span className="ss-spin"><UploadCloud size={14} /></span> : <UploadCloud size={14} />}{selectedSite.has_schematic ? 'Replace floor plan' : 'Upload floor plan'}</button></>}
           </div>
           {locationError && <div className="ss-location-operation-error" role="status">{locationError}</div>}
@@ -293,7 +293,7 @@ export default function PortfolioMap({
       {siteModal && <div className="ss-modal-backdrop" role="presentation" onClick={() => !siteBusy && setSiteModal(false)}>
         <section className="ss-form-modal ss-location-modal" role="dialog" aria-modal="true" aria-labelledby="ss-location-modal-title" onClick={(event) => event.stopPropagation()}>
           <button className="ss-modal-close" onClick={() => setSiteModal(false)} aria-label="Close location form"><X size={16} /></button>
-          <div className="ss-modal-copy"><div className="ss-kicker"><span className="ss-kicker-dot" /> ORGANIZATION LOCATIONS</div><h2 id="ss-location-modal-title">{editingSite ? <>Update this<br /><em>location.</em></> : <>Add a new<br /><em>location.</em></>}</h2><p>Locations are visible to members of this organization only. Mark the site on the map or use a full Google Maps link.</p></div>
+          <div className="ss-modal-copy"><div className="ss-kicker"><span className="ss-kicker-dot" /> Organization Locations</div><h2 id="ss-location-modal-title">{editingSite ? 'Update Location' : 'Add Building Location'}</h2><p>Locations are isolated to your organization workspace. Pick coordinates on the map or paste a Google Maps URL.</p></div>
           <form className="ss-form-grid" onSubmit={saveSite}>
             <label className="ss-form-field ss-field-wide"><span>LOCATION NAME</span><input required minLength="2" maxLength="120" value={siteDraft.name} onChange={(event) => setSiteDraft({ ...siteDraft, name: event.target.value })} placeholder="North campus, office, plant…" /></label>
             <label className="ss-form-field ss-field-wide"><span>ADDRESS <small>OPTIONAL</small></span><input maxLength="240" value={siteDraft.address} onChange={(event) => setSiteDraft({ ...siteDraft, address: event.target.value })} placeholder="Street or area" /></label>
