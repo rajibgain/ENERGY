@@ -77,7 +77,7 @@ export default function ModeledVsMeasuredChart({ summary, onRefresh, isDemo, can
     <section className="ss-card ss-modeled-measured" id="measured-analytics" data-section>
       <div className="ss-card-heading">
         <div>
-          <div className="ss-kicker"><span className="ss-kicker-dot" /> ESTIMATE VS. REALITY</div>
+          <div className="ss-kicker"><span className="ss-kicker-dot" /> Modeled vs. Measured</div>
           <h2>Estimated vs. Actual Meter Usage</h2>
           <p>Compare what your room timetables predicted against real readings from your electricity meter.</p>
         </div>

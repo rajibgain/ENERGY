@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity, ArrowDownRight, ArrowRight, ArrowUpRight, Award, BookOpen, Building2, Check,
+  Activity, ArrowRight, ArrowUpRight, Award, BookOpen, Building2, Check,
   CheckCircle2, ChevronDown, ChevronRight, CircleDollarSign, CircleHelp,
-  Clock3, CreditCard, Download, ExternalLink, FileDown, FileText, Leaf,
-  MapPin, Mail, MoreHorizontal, Plus, RefreshCw, Search, ShieldCheck, Sun,
+  Clock3, Cpu, CreditCard, Download, ExternalLink, FileDown, FileText, Leaf,
+  MapPin, Mail, MoreHorizontal, Plus, RefreshCw, Search, ShieldCheck, Sliders, Sun,
   Trash2, UploadCloud, X, Zap, Users, LogOut, Copy, UserPlus,
 } from 'lucide-react';
 import { archiveBillRecord, createBillRecord, createInvitation, dispatchAlerts, errorMessage, fetchInvitations, fetchMembers, fetchRoomAnalysis, recordBillPayment, revokeInvitation, suspendMember, updateMember, uploadScheduleCSV } from '../services/api';
@@ -22,16 +22,16 @@ import OnboardingTutorial from './OnboardingTutorial';
 const ZoneBenchmarkingModal = lazy(() => import('./ZoneBenchmarkingModal'));
 
 const NAV = [
-  { id: 'overview', label: 'Overview', number: '01' },
-  { id: 'locations', label: 'Buildings & Map', number: '02' },
-  { id: 'performance', label: 'Daily Power Plan', number: '03' },
-  { id: 'measured-analytics', label: 'Estimated vs Actual', number: '04' },
-  { id: 'smart-grid', label: 'Smart Meters & Alerts', number: '05' },
-  { id: 'tasks', label: 'Saving Tasks', number: '06' },
-  { id: 'simulator', label: 'Savings Calculator', number: '07' },
-  { id: 'zones', label: 'Rooms & Efficiency', number: '08' },
-  { id: 'imports', label: 'Upload Timetables', number: '09' },
-  { id: 'bills', label: 'Electricity Bills', number: '10' },
+  { id: 'overview', label: 'Overview', icon: Activity },
+  { id: 'locations', label: 'Buildings & Map', icon: MapPin },
+  { id: 'performance', label: 'Daily Power Plan', icon: Zap },
+  { id: 'measured-analytics', label: 'Estimated vs. Actual', icon: FileText },
+  { id: 'smart-grid', label: 'Smart Grid & Meters', icon: Cpu },
+  { id: 'tasks', label: 'Saving Tasks', icon: CheckCircle2 },
+  { id: 'simulator', label: 'Savings Calculator', icon: Sliders },
+  { id: 'zones', label: 'Rooms & Equipment', icon: Building2 },
+  { id: 'imports', label: 'Timetable Upload', icon: UploadCloud },
+  { id: 'bills', label: 'Electricity Bills', icon: CircleDollarSign },
 ];
 const MOBILE_PRIMARY_NAV = [
   { id: 'overview', label: 'Home', icon: Zap },
@@ -214,11 +214,6 @@ export default function EnergyWorkspace({
   const fileRef = useRef(null);
   const searchInputRef = useRef(null);
   const today = useMemo(() => new Date(), []);
-  const pinnedSite = sites.find((site) => site.latitude != null && site.longitude != null
-    && Number.isFinite(Number(site.latitude)) && Number.isFinite(Number(site.longitude)));
-  const sceneLocation = pinnedSite
-    ? `${Math.abs(Number(pinnedSite.latitude)).toFixed(2)}°${Number(pinnedSite.latitude) < 0 ? 'S' : 'N'}  ${Math.abs(Number(pinnedSite.longitude)).toFixed(2)}°${Number(pinnedSite.longitude) < 0 ? 'W' : 'E'}`
-    : `${organization.state.toUpperCase()} · INDIA`;
 
   const profile = useMemo(() => buildScheduleProfile(rooms, profileMode), [rooms, profileMode]);
   const rankedRooms = useMemo(() => rooms.map((room) => ({ ...room, estimate: roomEstimate(room, organization.tariffRate, organization.carbonFactor, organization.operatingHours) })).sort((a, b) => b.estimate.wasteKwh - a.estimate.wasteKwh), [rooms, organization]);
@@ -881,29 +876,44 @@ export default function EnergyWorkspace({
       <aside className="ss-sidebar">
         <button className="ss-brand" onClick={() => goToSection('overview')} aria-label="SyncSpace home">
           <span className="ss-brand-mark"><Zap size={17} fill="currentColor" /></span>
-          <span><strong>syncspace</strong><small>Energy intelligence</small></span>
+          <span><strong>SyncSpace</strong><small>Energy Operations</small></span>
         </button>
-        <div className="ss-side-label">WORKSPACE</div>
+        <div className="ss-side-label">Workspace</div>
         <nav className="ss-navigation" aria-label="Main navigation">
-          {visibleNav.map((item) => <button key={item.id} className={'ss-nav-item' + (activeSection === item.id ? ' is-active' : '')} onClick={() => goToSection(item.id)} aria-current={activeSection === item.id ? 'page' : undefined}>
-            <span className="ss-nav-number">{item.number}</span><span>{item.label}</span><ChevronRight size={14} />
-          </button>)}
+          {visibleNav.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button key={item.id} className={'ss-nav-item' + (activeSection === item.id ? ' is-active' : '')} onClick={() => goToSection(item.id)} aria-current={activeSection === item.id ? 'page' : undefined}>
+                <span className="ss-nav-icon"><Icon size={16} /></span><span>{item.label}</span><ChevronRight size={14} className="ss-nav-chevron" />
+              </button>
+            );
+          })}
         </nav>
         <div className="ss-sidebar-bottom">
-          <div className="ss-mission-card"><span className="ss-mission-icon"><BookOpen size={14} /></span><span className="ss-side-label">NEW HERE?</span><p>Simple setup &amp; feature guide.</p><span className="ss-mission-index">Step-by-step tour + simple terms.</span><button className="ss-mission-method" onClick={() => openTutorial('tour')}>Start tutorial <ArrowRight size={11} /></button><button className="ss-mission-method" style={{ marginTop: '6px' }} onClick={() => setMethodologyOpen(true)}>How math works <ArrowRight size={11} /></button></div>
+          <div className="ss-mission-card">
+            <div className="ss-mission-head">
+              <span className="ss-mission-icon"><BookOpen size={14} /></span>
+              <span className="ss-side-label">Help &amp; Methodology</span>
+            </div>
+            <p>Setup guide, glossary, and energy formulas.</p>
+            <div className="ss-mission-actions">
+              <button className="ss-mission-method" onClick={() => openTutorial('tour')}>Start guided tour <ArrowRight size={12} /></button>
+              <button className="ss-mission-method" onClick={() => setMethodologyOpen(true)}>Calculation methodology <ArrowRight size={12} /></button>
+            </div>
+          </div>
           <button className="ss-profile-chip" onClick={() => canManageWorkspace && openOrganizationSettings()} aria-label={canManageWorkspace ? 'Open workspace settings' : 'Your account'}><span className="ss-avatar">{user.full_name.charAt(0).toUpperCase()}</span><span><strong>{user.full_name}</strong><small>{role} · {organization.name}</small></span><MoreHorizontal size={16} /></button>
         </div>
       </aside>
 
       <main className="ss-main">
         <header className="ss-topbar">
-          <div className="ss-breadcrumb"><span>{organization.name}</span><ChevronDown size={13} /><span className="ss-breadcrumb-sep">/</span><span>Home summary</span></div>
+          <div className="ss-breadcrumb"><span>{organization.name}</span><span className="ss-breadcrumb-sep">/</span><span>{visibleNav.find((item) => item.id === activeSection)?.label || 'Overview'}</span></div>
           <div className="ss-topbar-right">
-            <button className="ss-org-switch" onClick={() => openTutorial('tour')} title="Open guided walkthrough, feature guide, and simple terms glossary"><BookOpen size={14} /><span>Tutorial &amp; Guide</span></button>
+            <button className="ss-org-switch" onClick={() => openTutorial('tour')} title="Open guided walkthrough, feature guide, and terms glossary"><BookOpen size={14} /><span>Guide</span></button>
             <button className="ss-org-switch" onClick={exportPortfolioReport}><Download size={14} /><span>Export CSV</span></button>
             {canManageWorkspace && <button className="ss-org-switch" onClick={openOrganizationSettings}><Building2 size={14} /><span>Settings</span></button>}
             {canManageWorkspace && <button className="ss-org-switch" onClick={openTeam}><Users size={14} /><span>Team</span></button>}
-            <span className={'ss-connection' + (isOnline ? ' is-online' : '') + (isDemo ? ' is-demo' : '')}><i />{isDemo ? 'SAMPLE DEMO' : isOnline ? 'Connected' : 'Offline'}</span>
+            <span className={'ss-connection' + (isOnline ? ' is-online' : '') + (isDemo ? ' is-demo' : '')}><i />{isDemo ? 'Sample Demo' : isOnline ? 'Connected' : 'Offline'}</span>
             <span className="ss-topbar-divider" />
             <span className="ss-topbar-date">{today.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
             <button className="ss-logout-button" onClick={onLogout} aria-label="Sign out" title="Sign out"><LogOut size={15} /><span>Sign out</span></button>
@@ -911,72 +921,61 @@ export default function EnergyWorkspace({
         </header>
 
         <div className="ss-content">
-          <section className="ss-cinematic" id="overview" data-section>
-            <div className="ss-cinematic-grain" aria-hidden="true" />
-            <div className="ss-cinematic-copy">
-              <div className="ss-cinematic-kicker"><span className="ss-cinematic-pulse" /> SIMPLE ENERGY TRACKING <span>/ INDIA · {organization.state.toUpperCase()}</span></div>
-              <p className="ss-cinematic-eyebrow">Easy electricity tracking for your buildings and rooms.</p>
-              <h1>See where power<br />goes, <em>simply.</em></h1>
-              <p className="ss-cinematic-description">Spot rooms leaving lights or ACs on after hours, track monthly electricity bills, and test money-saving ideas across your {organization.type.toLowerCase()}.</p>
-              <div className="ss-cinematic-actions"><button className="ss-cinematic-cta" onClick={() => openTutorial('tour')}>Take 2-min guided tour <ArrowRight size={15} /></button><button className="ss-cinematic-link" onClick={() => goToSection('locations')}>View buildings <ArrowDownRight size={14} /></button><button className="ss-cinematic-link" onClick={() => goToSection('smart-grid')}>Smart meters &amp; alerts <ArrowRight size={14} /></button>{canViewBills && <button className="ss-cinematic-link" onClick={() => goToSection('bills')}>Electricity bills <ArrowRight size={14} /></button>}</div>
-              <div className="ss-cinematic-meta"><span><i />{organization.name}</span><span>{refreshing ? 'Refreshing…' : lastUpdated ? 'Updated ' + lastUpdated.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : 'Based on room timetables'}<button onClick={onRefresh} disabled={refreshing} aria-label="Refresh workspace data" title="Refresh workspace data" className="ss-cinematic-refresh"><RefreshCw size={12} className={refreshing ? 'ss-spin' : ''} /></button></span></div>
-            </div>
-            <div className="ss-cinematic-art" aria-hidden="true">
-              <div className="ss-cinematic-coordinate ss-coordinate-one">{sceneLocation}<br />{pinnedSite?.name || 'YOUR BUILDINGS'}</div>
-              <div className="ss-cinematic-coordinate ss-coordinate-two">OVERVIEW&nbsp; / &nbsp;{sites.length.toString().padStart(2, '0')} BUILDINGS</div>
-              <svg viewBox="0 0 680 490" className="ss-city-scene" role="presentation">
-                <defs>
-                  <linearGradient id="ss-city-glow" x1="0" x2="1" y1="1" y2="0"><stop stopColor="#d7ff80" stopOpacity=".12"/><stop offset=".48" stopColor="#d7ff80" stopOpacity=".85"/><stop offset="1" stopColor="#d7ff80" stopOpacity=".08"/></linearGradient>
-                  <linearGradient id="ss-glass" x1="0" x2="1" y1="0" y2="1"><stop stopColor="#9cbf91" stopOpacity=".19"/><stop offset="1" stopColor="#101b18" stopOpacity=".04"/></linearGradient>
-                  <radialGradient id="ss-city-halo"><stop stopColor="#b8e774" stopOpacity=".2"/><stop offset="1" stopColor="#b8e774" stopOpacity="0"/></radialGradient>
-                </defs>
-                <ellipse cx="389" cy="269" rx="240" ry="202" fill="url(#ss-city-halo)" />
-                <g fill="none" stroke="#dcead3" strokeOpacity=".16" strokeWidth=".8"><path d="M37 386H643M55 407H625M86 428H594M132 449H548M188 469H492"/><path d="m46 386 205 83M151 386l143 83M260 386l83 83M364 386l22 83M480 386l-51 83M587 386l-110 83"/></g>
-                <g className="ss-city-buildings" stroke="#dbe8d4" strokeOpacity=".6" strokeWidth="1">
-                  <path d="M95 386V233l56-23v176M104 249l39-16M104 268l39-16M104 287l39-16M104 306l39-16M104 325l39-16M104 344l39-16M104 363l39-16" fill="url(#ss-glass)"/>
-                  <path d="M180 386V147l85-43v282M193 163l59-30M193 188l59-30M193 213l59-30M193 238l59-30M193 263l59-30M193 288l59-30M193 313l59-30M193 338l59-30M193 363l59-30" fill="url(#ss-glass)"/>
-                  <path d="M291 386V207l62-28v207M303 220l39-18M303 241l39-18M303 262l39-18M303 283l39-18M303 304l39-18M303 325l39-18M303 346l39-18M303 367l39-18" fill="url(#ss-glass)"/>
-                  <path d="M382 386V112l91 35v239M396 137l62 24M396 164l62 24M396 191l62 24M396 218l62 24M396 245l62 24M396 272l62 24M396 299l62 24M396 326l62 24M396 353l62 24" fill="url(#ss-glass)"/>
-                  <path d="M500 386V238l68 20v128M513 257l43 13M513 280l43 13M513 303l43 13M513 326l43 13M513 349l43 13M513 372l43 13" fill="url(#ss-glass)"/>
-                </g>
-                <g fill="#d9f0ba" opacity=".58"><circle cx="223" cy="99" r="2"/><circle cx="420" cy="88" r="1.5"/><circle cx="542" cy="188" r="1.5"/><circle cx="140" cy="170" r="1.4"/><circle cx="321" cy="129" r="1.7"/></g>
-                <path className="ss-energy-thread" d="M49 356C119 356 147 308 208 308s76-58 135-58 71 73 135 73 88-78 150-78" fill="none" stroke="url(#ss-city-glow)" strokeWidth="2"/>
-                <path className="ss-energy-thread ss-energy-thread-two" d="M62 367C134 367 148 339 202 339s86-36 143-36 75 42 137 42 89-48 137-48" fill="none" stroke="#c5ec86" strokeOpacity=".3" strokeWidth="1"/>
-                <circle className="ss-city-node ss-node-one" cx="208" cy="308" r="4" fill="#d6ff96"/><circle className="ss-city-node ss-node-two" cx="343" cy="250" r="4" fill="#d6ff96"/><circle className="ss-city-node ss-node-three" cx="478" cy="323" r="4" fill="#d6ff96"/>
-              </svg>
-              <div className="ss-scene-hud">
-                <div className="ss-scene-hud-top"><span><Activity size={11} /> DAILY SUMMARY</span><i /></div>
-                <div className="ss-scene-hud-label">EST. DAILY WASTE</div>
-                <div className="ss-scene-hud-value">{hasFacilityData ? number(dashboard?.campus_wasted_energy_kwh, 1) : '—'}<small>{hasFacilityData ? 'units (kWh) / day' : 'NO DATA YET'}</small></div>
-                <div className="ss-scene-hud-footer"><span><small>BUILDINGS</small><strong>{sites.length.toString().padStart(2, '0')}</strong></span><span><small>ROOMS</small><strong>{rooms.length.toString().padStart(2, '0')}</strong></span></div>
+          <section className="ss-overview-header" id="overview" data-section>
+            <div className="ss-overview-main">
+              <div>
+                <div className="ss-overview-kicker"><span className="ss-overview-dot" /><span>{organization.name}</span><span>·</span><span>{organization.type} · {organization.state}, India</span></div>
+                <h1>Energy Operations Overview</h1>
+                <p className="ss-overview-description">Track idle-hour electricity waste, room schedules, utility bills, and smart meter telemetry across your buildings and rooms.</p>
               </div>
-              <div className="ss-scene-caption"><span>{sites.length.toString().padStart(2, '0')}</span><span>BUILDINGS · ONE VIEW</span><span>TIMETABLE ESTIMATE</span></div>
-              <div className="ss-scene-corner" />
+              <div className="ss-overview-actions">
+                <button className="ss-button ss-button-primary" onClick={() => openTutorial('tour')}>Guided tour <ArrowRight size={14} /></button>
+                <button className="ss-button ss-button-quiet" onClick={() => goToSection('locations')}>View buildings</button>
+                <button className="ss-button ss-button-quiet" onClick={() => goToSection('smart-grid')}>Smart Grid &amp; Meters</button>
+                {canViewBills && <button className="ss-button ss-button-quiet" onClick={() => goToSection('bills')}>Electricity Bills</button>}
+              </div>
+              <div className="ss-overview-meta">
+                <span><strong>Tariff:</strong> ₹{number(organization.tariffRate, 2)}/kWh ({organization.tariffMode === 'time_of_use' ? 'Time of Use' : 'Flat'})</span>
+                <span><strong>Open baseline:</strong> {organization.operatingHours} hrs/day</span>
+                <span>{refreshing ? 'Refreshing…' : lastUpdated ? 'Last synced ' + lastUpdated.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : 'Calculated from timetables'}</span>
+                <button onClick={onRefresh} disabled={refreshing} aria-label="Refresh workspace data" className="ss-overview-refresh"><RefreshCw size={12} className={refreshing ? 'ss-spin' : ''} /> Refresh</button>
+              </div>
             </div>
+
+            <aside className="ss-overview-status-panel" aria-label="Portfolio summary">
+              <div className="ss-overview-panel-head">
+                <span>Portfolio Summary</span>
+                <span className={'ss-provenance-tag ' + (isDemo ? 'is-simulated' : 'is-estimate')}>{isDemo ? 'Sample Demo Data' : 'Schedule Estimates'}</span>
+              </div>
+              <div className="ss-overview-panel-grid">
+                <div className="ss-overview-panel-stat"><span>Buildings</span><strong>{sites.length}</strong></div>
+                <div className="ss-overview-panel-stat"><span>Rooms</span><strong>{rooms.length}</strong></div>
+                <div className="ss-overview-panel-stat"><span>Match</span><strong>{hasFacilityData ? `${number(score, 0)}%` : '—'}</strong></div>
+              </div>
+              <div className="ss-overview-panel-foot">
+                KPI cards below reflect modeled waste from room timetables. Upload meter CSVs or inspect Smart Grid telemetry for measured load.
+              </div>
+            </aside>
           </section>
 
-          {isDemo && <div className="ss-demo-note"><span className="ss-demo-icon"><CircleHelp size={15} /></span><span><strong>Sample Demo Mode</strong> — Explore sample buildings, rooms, bills, smart meters, and calculators. Want a quick walkthrough? <button type="button" className="ss-inline-link" onClick={() => openTutorial('tour')}>Take the 2-min tour</button>.</span><button onClick={onRefresh}>Reset sample <RefreshCw size={12} /></button></div>}
-          {!isDemo && rooms.length === 0 && <div className="ss-demo-note"><span className="ss-demo-icon"><BookOpen size={15} /></span><span><strong>First time here?</strong> Start by adding a building, adding a room with its appliances, and uploading a timetable. <button type="button" className="ss-inline-link" onClick={() => openTutorial('guide')}>Open Setup Checklist &amp; Tutorial</button></span></div>}
+          {isDemo && <div className="ss-demo-note"><span className="ss-demo-icon"><CircleHelp size={15} /></span><span><strong>Sample Demo Mode</strong> — Preloaded with illustrative campus facilities, schedules, bills, and simulated telemetry. Changes stay in this browser session. <button type="button" className="ss-inline-link" onClick={() => openTutorial('tour')}>Open guided tour</button>.</span><button onClick={onRefresh}>Reset sample <RefreshCw size={13} /></button></div>}
+          {!isDemo && rooms.length === 0 && <div className="ss-demo-note is-setup"><span className="ss-demo-icon"><BookOpen size={15} /></span><span><strong>Workspace Setup</strong> — Start by adding a building, adding a room with appliances, and uploading a room timetable. <button type="button" className="ss-inline-link" onClick={() => openTutorial('guide')}>Open Setup Checklist &amp; Tutorial</button></span></div>}
           {dataError && <div className="ss-data-error" role="status"><span>{dataError}</span><button onClick={onRefresh} disabled={refreshing}>{refreshing ? 'Refreshing…' : 'Refresh data'}</button></div>}
 
           <section className="ss-metrics" aria-label="Organization energy estimates">
             <article className="ss-primary-metric">
-              <div className="ss-primary-wash" />
-              <div className="ss-primary-grid" />
               <div className="ss-primary-content">
-              <div className="ss-primary-label"><span className="ss-primary-mark"><Activity size={15} /></span> ESTIMATED DAILY WASTE <button className="ss-metric-help" onClick={() => setMethodologyOpen(true)} aria-label="How this number is calculated" title="How this is calculated"><CircleHelp size={13} /></button><span className="ss-primary-arrow"><ArrowDownRight size={14} /></span></div>
-              <div className="ss-primary-number">{hasFacilityData ? number(dashboard?.campus_wasted_energy_kwh, 1) : '—'}<span>{hasFacilityData ? 'units (kWh)' : ''}</span></div>
-              <div className="ss-primary-foot"><span>{hasFacilityData ? 'Power used during empty hours (from your timetables)' : 'Add rooms & appliances to see your estimate'}</span><span className="ss-primary-count">{rooms.length} ROOMS</span></div>
+                <div className="ss-primary-label"><span className="ss-primary-mark"><Activity size={15} /></span> Estimated Daily Waste <button className="ss-metric-help" onClick={() => setMethodologyOpen(true)} aria-label="How this number is calculated" title="Calculation methodology"><CircleHelp size={14} /></button></div>
+                <div className="ss-primary-number">{hasFacilityData ? number(dashboard?.campus_wasted_energy_kwh, 1) : '—'}<span>{hasFacilityData ? 'kWh / day' : ''}</span></div>
+                <div className="ss-primary-foot"><span>{hasFacilityData ? 'Unscheduled hours estimate (from timetables)' : 'Add rooms & timetables to calculate'}</span><span className="ss-primary-count">{rooms.length} rooms</span></div>
               </div>
-              <div className="ss-orbit-art" aria-hidden="true"><span className="ss-orbit ss-orbit-one" /><span className="ss-orbit ss-orbit-two" /><span className="ss-orbit ss-orbit-three" /><i /><b /></div>
-              <div className="ss-primary-index">01 <span>/ DAILY</span></div>
             </article>
-            <Metric icon={CircleDollarSign} label="Estimated daily cost" value={hasFacilityData ? '₹' + number(dashboard?.campus_financial_loss_inr, 0) : '—'} unit="" detail={hasFacilityData ? `Per day · at ₹${number(organization.tariffRate, 2)} per unit (kWh)` : 'Add rooms to estimate daily cost'} />
-            <Metric icon={Leaf} label="Carbon footprint" value={hasFacilityData ? number(dashboard?.campus_carbon_footprint_kg, 1) : '—'} unit={hasFacilityData ? 'kg CO₂' : ''} detail={hasFacilityData ? `Daily emissions from waste · ${organization.carbonFactor} kg/unit` : 'Add rooms to estimate emissions'} />
+            <Metric icon={CircleDollarSign} label="Estimated Daily Cost" value={hasFacilityData ? '₹' + number(dashboard?.campus_financial_loss_inr, 0) : '—'} unit="" detail={hasFacilityData ? `At ₹${number(organization.tariffRate, 2)} per kWh` : 'Add rooms to estimate daily cost'} />
+            <Metric icon={Leaf} label="Carbon Footprint" value={hasFacilityData ? number(dashboard?.campus_carbon_footprint_kg, 1) : '—'} unit={hasFacilityData ? 'kg CO₂' : ''} detail={hasFacilityData ? `Daily idle emissions · ${organization.carbonFactor} kg/kWh` : 'Add rooms to estimate emissions'} />
             <article className="ss-metric ss-card ss-efficiency">
-              <div className="ss-metric-top"><span className="ss-metric-icon"><ShieldCheck size={16} strokeWidth={1.7} /></span><span className="ss-metric-label">Schedule match</span><MoreHorizontal size={16} className="ss-muted-icon" aria-hidden="true" /></div>
+              <div className="ss-metric-top"><span className="ss-metric-icon"><ShieldCheck size={16} strokeWidth={1.7} /></span><span className="ss-metric-label">Schedule Match</span><MoreHorizontal size={16} className="ss-muted-icon" aria-hidden="true" /></div>
               <div className="ss-efficiency-row"><div className="ss-efficiency-value">{hasFacilityData ? number(score, 0) : '—'}<span>{hasFacilityData ? '%' : ''}</span></div><div className="ss-efficiency-ring" style={{ '--ss-angle': scoreAngle + 'deg' }}><span><Check size={13} /></span></div></div>
-              <p className="ss-metric-detail">{hasFacilityData ? 'Scheduled room hours vs. open building hours' : 'Add timetables to check schedule match'}</p>
+              <p className="ss-metric-detail">{hasFacilityData ? 'Scheduled room hours vs. open baseline' : 'Add timetables to check schedule match'}</p>
             </article>
           </section>
 
@@ -994,12 +993,12 @@ export default function EnergyWorkspace({
             onSelectRoom={openRoomDrawer}
           />
 
-          <div className="ss-section-caption"><span>READ THE PATTERN</span><span>01 — 05</span></div>
+          <div className="ss-section-caption"><span>Load Profiles &amp; Priority Actions</span><span>Schedule-based model</span></div>
           <div className="ss-analysis-grid">
             <ScheduleChart profile={profile} mode={profileMode} onModeChange={setProfileMode} />
             <aside className="ss-card ss-opportunity ss-action-center">
-              <div className="ss-card-heading ss-opportunity-heading"><div><div className="ss-kicker"><span className="ss-kicker-dot" /> QUICK WINS</div><h2>Best places to start.</h2></div><span className="ss-opportunity-icon"><Sun size={17} /></span></div>
-              <p className="ss-opportunity-copy">Rooms likely wasting the most electricity during empty hours, ranked by daily impact.</p>
+              <div className="ss-card-heading ss-opportunity-heading"><div><div className="ss-kicker"><span className="ss-kicker-dot" /> Priority Review</div><h2>Highest Idle Waste Rooms</h2></div><span className="ss-opportunity-icon"><Sun size={17} /></span></div>
+              <p className="ss-opportunity-copy">Rooms ranked by estimated electricity consumption during unscheduled hours.</p>
               {actionOpportunities.length ? <div className="ss-action-list">{actionOpportunities.map((room, index) => <button className="ss-action-item" key={room.id} onClick={() => { openRoomDrawer(room); goToSection('zones'); }}><span className="ss-action-rank">0{index + 1}</span><span className="ss-action-copy"><strong>Check timetable</strong><small>{room.name} · {room.block}</small></span><span className="ss-action-impact"><strong>{number(room.estimate.wasteKwh, 1)} <small>units/d</small></strong><em>₹{number(room.estimate.cost, 0)}/day</em></span><ArrowUpRight size={14} /></button>)}</div> : <div className="ss-opportunity-empty"><span className="ss-empty-mark"><Check size={19} /></span><strong>{rooms.length ? 'No wasted hours found.' : 'No rooms added yet.'}</strong><p>{rooms.length ? 'Your rooms look well-scheduled. Update timetables or appliances anytime.' : 'Add a room with its appliances, then add its opening hours to get started.'}</p>{canManageFacilities && rooms.length > 0 && <button className="ss-text-action" onClick={() => goToSection('imports')}>Upload a timetable <ArrowRight size={14} /></button>}</div>}
               <div className="ss-opportunity-foot"><span><Clock3 size={12} /> Estimated from appliances &amp; empty hours · not a live meter</span><button className="ss-methodology-link" onClick={() => setMethodologyOpen(true)}>How it works <ArrowRight size={11} /></button></div>
             </aside>
@@ -1032,10 +1031,10 @@ export default function EnergyWorkspace({
           <ScenarioTools rooms={rooms} organization={organization} />
 
           <section id="zones" data-section className="ss-zones-section">
-            <div className="ss-section-caption"><span>YOUR SPACES</span><span>02 — 04</span></div>
+            <div className="ss-section-caption"><span>Rooms &amp; Equipment Inventory</span><span>{rooms.length} monitored</span></div>
             <div className="ss-zones-heading">
-              <div><div className="ss-kicker"><span className="ss-kicker-dot" /> ROOMS &amp; EQUIPMENT</div><h2>Every room, <em>in view.</em></h2><p>Appliances, opening hours, and efficiency scores for each room.</p></div>
-              <div className="ss-zones-heading-actions"><button className="ss-button ss-button-quiet" onClick={exportRooms}><Download size={15} /> Export CSV <ArrowRight size={14} /></button>{canManageFacilities && <button className="ss-button ss-button-primary" onClick={openZoneModal}><Plus size={15} /> Add room</button>}</div>
+              <div><div className="ss-kicker"><span className="ss-kicker-dot" /> Inventory &amp; Schedules</div><h2>Rooms &amp; Equipment</h2><p>Connected appliance loads, operating timetables, and BEE/ECBC efficiency status per room.</p></div>
+              <div className="ss-zones-heading-actions"><button className="ss-button ss-button-quiet" onClick={exportRooms}><Download size={15} /> Export CSV</button>{canManageFacilities && <button className="ss-button ss-button-primary" onClick={openZoneModal}><Plus size={15} /> Add room</button>}</div>
             </div>
             <div className="ss-card ss-zone-table-card">
               <div className="ss-zone-toolbar">
@@ -1074,17 +1073,17 @@ export default function EnergyWorkspace({
                   </tr>;
                 })}
               </tbody></table></div>}
-              <div className="ss-table-foot"><span>Estimate uses {organization.operatingHours} open hrs/day and ₹{number(organization.tariffRate, 2)}/unit.</span><span>CLICK ANY ROOM TO EDIT <ArrowRight size={12} /></span></div>
+              <div className="ss-table-foot"><span>Estimate uses {organization.operatingHours} open hrs/day and ₹{number(organization.tariffRate, 2)}/kWh.</span><span>Click any row to edit equipment or timetable <ArrowRight size={13} /></span></div>
             </div>
           </section>
 
           {canManageFacilities && <section id="imports" data-section className="ss-import-section">
-            <div className="ss-section-caption"><span>ROOM TIMETABLES</span><span>03 — 05</span></div>
+            <div className="ss-section-caption"><span>Timetable Import</span><span>Bulk CSV</span></div>
             <div className="ss-import-grid">
-              <div className="ss-import-intro"><div className="ss-kicker"><span className="ss-kicker-dot" /> UPLOAD SCHEDULES</div><h2>Upload room<br /><em>timetables.</em></h2><p>Upload a simple spreadsheet (.csv) showing when a room is actually used. We use this to spot power left on during empty hours.</p><button className="ss-template-link" onClick={downloadTemplate}><FileDown size={15} /> Download sample CSV <ArrowRight size={13} /></button><div className="ss-import-foot"><span><ShieldCheck size={13} /> Spreadsheets are processed securely in your workspace.</span></div></div>
+              <div className="ss-import-intro"><div className="ss-kicker"><span className="ss-kicker-dot" /> Schedule Ingestion</div><h2>Upload Room Timetables</h2><p>Import a CSV file defining when each room is occupied so SyncSpace separates active usage from idle-hour demand.</p><button className="ss-template-link" onClick={downloadTemplate}><FileDown size={15} /> Download sample CSV <ArrowRight size={13} /></button><div className="ss-import-foot"><span><ShieldCheck size={14} /> Spreadsheets are validated and stored per organization.</span></div></div>
               <form className="ss-card ss-upload-card" onSubmit={submitSchedule}>
-                <div className="ss-upload-heading"><div><div className="ss-kicker"><span className="ss-kicker-dot" /> TIMETABLE UPLOAD</div><h3>Add a timetable</h3></div><span className="ss-upload-step">01 / 02</span></div>
-                <label className="ss-field-label" htmlFor="ss-zone-select">CHOOSE A ROOM</label>
+                <div className="ss-upload-heading"><div><div className="ss-kicker"><span className="ss-kicker-dot" /> CSV Upload</div><h3>Import schedule slots</h3></div><span className="ss-upload-step">CSV · up to 10 MB</span></div>
+                <label className="ss-field-label" htmlFor="ss-zone-select">Target room</label>
                 <div className="ss-room-select"><select id="ss-zone-select" value={importRoomId} onChange={(event) => setImportRoomId(event.target.value)} disabled={rooms.length === 0}><option value="">Select a room</option>{rooms.map((room) => <option key={room.id} value={room.id}>{room.name} · {room.block}</option>)}</select><ChevronDown size={15} /></div>
                 <div className={'ss-dropzone' + (dragging ? ' is-dragging' : '') + (file ? ' has-file' : '')} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setDragging(false); }} onDrop={(event) => { event.preventDefault(); setDragging(false); acceptFile(event.dataTransfer.files[0]); }}>
                   <input ref={fileRef} type="file" accept=".csv,text/csv" aria-label="Choose schedule CSV" onChange={(event) => acceptFile(event.target.files?.[0])} />
@@ -1098,9 +1097,9 @@ export default function EnergyWorkspace({
           </section>}
 
           {canViewBills && <section id="bills" data-section className="ss-bills-section">
-            <div className="ss-section-caption"><span>ELECTRICITY BILLS</span><span>05 — PAYMENTS</span></div>
+            <div className="ss-section-caption"><span>Utility Billing &amp; Reconciliation</span><span>Organization Ledger</span></div>
             <div className="ss-bills-heading">
-              <div><div className="ss-kicker"><span className="ss-kicker-dot" /> BILLING &amp; RECORDS</div><h2>All your bills,<br /><em>in one place.</em></h2><p>Keep track of your electricity bills, due dates, and payment receipts across Indian electricity providers.</p></div>
+              <div><div className="ss-kicker"><span className="ss-kicker-dot" /> Billing &amp; Statements</div><h2>Electricity Bills &amp; Forecasting</h2><p>Track monthly utility statements, due dates, anomaly trends, and external payment references across providers.</p></div>
               <div className="ss-bills-heading-actions">
                 {canManageWorkspace && (
                   <button className="ss-button ss-button-quiet" onClick={triggerAlertsDispatch} disabled={alertsBusy} title="Email admins about bills due within 7 days and rooms with high daily waste">
@@ -1116,11 +1115,11 @@ export default function EnergyWorkspace({
 
             <div className="ss-bill-overview">
               <article className="ss-bbps-card">
-                <div className="ss-bbps-card-top"><span className="ss-bbps-monogram">BB</span><span className="ss-bbps-network">ONLINE BILL PAY (BBPS)</span><span className={'ss-bbps-status' + (paymentPortalUrl ? ' is-linked' : '')}><i />{paymentPortalUrl ? 'Payment portal linked' : `${bbpsPartner} · optional setup`}</span></div>
-                <div className="ss-bbps-copy"><h3>Quick link to<br /><em>pay bills online.</em></h3><p>Save your official electricity bill-pay portal link here so your team can pay bills in one click and save the receipt number.</p></div>
-              <div className="ss-bbps-card-foot"><span><MapPin size={13} /> {organization.state} · India</span><button onClick={paymentPortalUrl ? openProviderPortal : canManageWorkspace ? () => { setPortalDraft(''); setBillModal('bbps'); } : () => setToast('Ask a workspace owner or admin to connect a bill-pay portal.')}>{paymentPortalUrl ? <>Open bill-pay portal <ExternalLink size={13} /></> : canManageWorkspace ? <>Connect payment link <ArrowRight size={14} /></> : <>Ask an admin to connect <ArrowRight size={14} /></>}</button></div>
+                <div className="ss-bbps-card-top"><span className="ss-bbps-monogram">BBPS</span><span className="ss-bbps-network">Online Bill Pay Link</span><span className={'ss-bbps-status' + (paymentPortalUrl ? ' is-linked' : '')}><i />{paymentPortalUrl ? 'Payment portal linked' : `${bbpsPartner} · optional setup`}</span></div>
+                <div className="ss-bbps-copy"><h3>Provider Payment Portal</h3><p>Save your utility or BBPS partner URL to open payments directly and log external confirmation references in this ledger.</p></div>
+              <div className="ss-bbps-card-foot"><span><MapPin size={14} /> {organization.state} · India</span><button onClick={paymentPortalUrl ? openProviderPortal : canManageWorkspace ? () => { setPortalDraft(''); setBillModal('bbps'); } : () => setToast('Ask a workspace owner or admin to connect a bill-pay portal.')}>{paymentPortalUrl ? <>Open bill-pay portal <ExternalLink size={14} /></> : canManageWorkspace ? <>Connect payment link <ArrowRight size={14} /></> : <>Ask an admin to connect <ArrowRight size={14} /></>}</button></div>
               </article>
-              <article className="ss-bill-due-card"><div className="ss-bill-due-top"><span className="ss-bill-icon"><FileText size={16} /></span><span className="ss-bill-due-label">OPEN ELECTRICITY BILLS</span><span className="ss-bill-due-mark"><Activity size={15} /></span></div><strong>₹{number(dueTotal, 0)}</strong><p>{dueBills.length} bill{dueBills.length === 1 ? '' : 's'} marked due across this workspace</p><div className="ss-bill-due-foot"><span>Records only</span><span>Live fetching unavailable</span></div></article>
+              <article className="ss-bill-due-card"><div className="ss-bill-due-top"><span className="ss-bill-icon"><FileText size={16} /></span><span className="ss-bill-due-label">Open Electricity Bills</span><span className="ss-bill-due-mark"><Activity size={15} /></span></div><strong>₹{number(dueTotal, 0)}</strong><p>{dueBills.length} bill{dueBills.length === 1 ? '' : 's'} marked due across this workspace</p><div className="ss-bill-due-foot"><span>Manual ledger records</span><span>Automated utility fetch disabled</span></div></article>
             </div>
 
             <div className="ss-bill-ledger ss-card">
@@ -1135,13 +1134,13 @@ export default function EnergyWorkspace({
             </div>
           </section>}
 
-          <footer className="ss-footer"><button className="ss-brand ss-footer-brand" onClick={() => goToSection('overview')}><span className="ss-brand-mark"><Zap size={15} fill="currentColor" /></span><span><strong>syncspace</strong><small>Energy intelligence</small></span></button><span>Energy, considered.</span><span>{isDemo ? 'Sample facilities · Preview only' : 'Estimates use operating schedules and equipment ratings'}</span></footer>
+          <footer className="ss-footer"><button className="ss-brand ss-footer-brand" onClick={() => goToSection('overview')}><span className="ss-brand-mark"><Zap size={15} fill="currentColor" /></span><span><strong>SyncSpace</strong><small>Energy Operations</small></span></button><span>Enterprise Energy Management Platform</span><span>{isDemo ? 'Interactive sample dataset · Session-only edits' : 'Estimates use room timetables; measured metrics use uploaded CSV & telemetry records'}</span></footer>
         </div>
       </main>
 
       <nav className={'ss-mobile-nav' + (mobileMoreOpen ? ' is-more-open' : '')} aria-label="Mobile navigation" style={{ gridTemplateColumns: `repeat(${mobilePrimaryNav.length + (mobileMoreNav.length ? 1 : 0)}, minmax(0, 1fr))` }}>
         {mobileMoreOpen && <div className="ss-mobile-more-panel" id="ss-mobile-more-panel" role="group" aria-label="More workspace sections">
-          {mobileMoreNav.map((item) => <button type="button" key={item.id} onClick={() => goToSection(item.id)} className={activeSection === item.id ? 'is-active' : ''}><span>{item.number}</span><strong>{item.id === 'imports' ? 'Schedule import' : item.id === 'simulator' ? 'What-if tools' : item.label}</strong><ArrowRight size={13} /></button>)}
+          {mobileMoreNav.map((item) => <button type="button" key={item.id} onClick={() => goToSection(item.id)} className={activeSection === item.id ? 'is-active' : ''}><span>{item.id === 'imports' ? 'Timetable Upload' : item.id === 'simulator' ? 'Savings Calculator' : item.label}</span><ArrowRight size={13} /></button>)}
         </div>}
         {mobilePrimaryNav.map(({ id, label, icon: Icon }) => <button type="button" key={id} onClick={() => goToSection(id)} className={activeSection === id ? 'is-active' : ''} aria-current={activeSection === id ? 'page' : undefined}><span className="ss-mobile-nav-icon"><Icon size={15} strokeWidth={1.7} /></span><span className="ss-mobile-nav-label">{label}</span></button>)}
         {mobileMoreNav.length > 0 && <button type="button" className={'ss-mobile-nav-more' + (mobileMoreOpen || mobileMoreNav.some((item) => item.id === activeSection) ? ' is-active' : '')} onClick={() => setMobileMoreOpen((open) => !open)} aria-expanded={mobileMoreOpen} aria-controls="ss-mobile-more-panel"><span className="ss-mobile-nav-icon"><MoreHorizontal size={16} /></span><span className="ss-mobile-nav-label">More</span></button>}
@@ -1363,12 +1362,12 @@ export default function EnergyWorkspace({
               </div>
             ))}
             {canManageFacilities && (
-              <form onSubmit={handleDrawerAddAppliance} style={{ display: 'grid', gridTemplateColumns: '1fr 80px 70px 70px auto', gap: '6px', marginTop: '10px', alignItems: 'end' }}>
-                <input required placeholder="Appliance name" value={newAppliance.name} onChange={(e) => setNewAppliance({ ...newAppliance, name: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', borderRadius: '6px', border: '1px solid #d5d8cb' }} />
-                <input type="number" required min="1" step="any" placeholder="Watts" title="Power rating in Watts" value={newAppliance.power_watts} onChange={(e) => setNewAppliance({ ...newAppliance, power_watts: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', borderRadius: '6px', border: '1px solid #d5d8cb' }} />
-                <input type="number" required min="0.05" max="1" step="0.05" placeholder="Usage" title="Average usage (1 = full power, 0.6 = cycles like AC)" value={newAppliance.load_factor} onChange={(e) => setNewAppliance({ ...newAppliance, load_factor: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', borderRadius: '6px', border: '1px solid #d5d8cb' }} />
-                <input type="number" required min="0" step="any" placeholder="Idle W" title="Idle/standby Watts when sleeping" value={newAppliance.standby_watts} onChange={(e) => setNewAppliance({ ...newAppliance, standby_watts: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', borderRadius: '6px', border: '1px solid #d5d8cb' }} />
-                <button type="submit" className="ss-btn-subtle" style={{ padding: '6px 10px', fontSize: '11px' }} disabled={drawerBusy}><Plus size={12} /> Add</button>
+              <form onSubmit={handleDrawerAddAppliance} className="ss-drawer-inline-form">
+                <input required placeholder="Appliance name" value={newAppliance.name} onChange={(e) => setNewAppliance({ ...newAppliance, name: e.target.value })} />
+                <input type="number" required min="1" step="any" placeholder="Watts" title="Power rating in Watts" value={newAppliance.power_watts} onChange={(e) => setNewAppliance({ ...newAppliance, power_watts: e.target.value })} />
+                <input type="number" required min="0.05" max="1" step="0.05" placeholder="Usage" title="Average usage (1 = full power, 0.6 = cycles like AC)" value={newAppliance.load_factor} onChange={(e) => setNewAppliance({ ...newAppliance, load_factor: e.target.value })} />
+                <input type="number" required min="0" step="any" placeholder="Idle W" title="Idle/standby Watts when sleeping" value={newAppliance.standby_watts} onChange={(e) => setNewAppliance({ ...newAppliance, standby_watts: e.target.value })} />
+                <button type="submit" className="ss-btn-subtle" disabled={drawerBusy}><Plus size={14} /> Add</button>
               </form>
             )}
           </div>
@@ -1387,13 +1386,13 @@ export default function EnergyWorkspace({
               </div>
             ))}
             {canManageFacilities && (
-              <form onSubmit={handleDrawerAddSchedule} style={{ display: 'grid', gridTemplateColumns: '1fr 90px 90px auto', gap: '6px', marginTop: '10px', alignItems: 'center' }}>
-                <select value={newSchedule.day_of_week} onChange={(e) => setNewSchedule({ ...newSchedule, day_of_week: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', borderRadius: '6px', border: '1px solid #d5d8cb' }}>
+              <form onSubmit={handleDrawerAddSchedule} className="ss-drawer-inline-form" style={{ gridTemplateColumns: '1fr 100px 100px' }}>
+                <select value={newSchedule.day_of_week} onChange={(e) => setNewSchedule({ ...newSchedule, day_of_week: e.target.value })}>
                   {['Everyday', ...WEEKDAYS].map((d) => <option key={d} value={d}>{d}</option>)}
                 </select>
-                <input type="time" required value={newSchedule.start_time} onChange={(e) => setNewSchedule({ ...newSchedule, start_time: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', borderRadius: '6px', border: '1px solid #d5d8cb' }} />
-                <input type="time" required value={newSchedule.end_time} onChange={(e) => setNewSchedule({ ...newSchedule, end_time: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', borderRadius: '6px', border: '1px solid #d5d8cb' }} />
-                <button type="submit" className="ss-btn-subtle" style={{ padding: '6px 10px', fontSize: '11px' }} disabled={drawerBusy}><Plus size={12} /> Add Slot</button>
+                <input type="time" required value={newSchedule.start_time} onChange={(e) => setNewSchedule({ ...newSchedule, start_time: e.target.value })} />
+                <input type="time" required value={newSchedule.end_time} onChange={(e) => setNewSchedule({ ...newSchedule, end_time: e.target.value })} />
+                <button type="submit" className="ss-btn-subtle" disabled={drawerBusy}><Plus size={14} /> Add Slot</button>
               </form>
             )}
           </div>
