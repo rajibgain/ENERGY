@@ -2522,4 +2522,62 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   .ss-chart-wrap { padding: 0 8px; }
 }
 
-/* Ensure chart 
+/* Ensure chart SVG fills its container */
+.ss-chart g.ss-axis-label { font-size: 7px !important; }
+.ss-chart g.ss-grid-line { stroke-width: 0.5; }
+.ss-chart .ss-hover-line { stroke-width: 1.5; }
+
+/* Responsive topbar, floating advisor clearance & unbroken-string wrapping hardening */
+.ss-content { padding-bottom: 84px; }
+.ss-topbar { gap: 12px; overflow: hidden; }
+.ss-breadcrumb { flex: 1 1 0; min-width: 0; overflow: hidden; }
+.ss-breadcrumb strong { min-width: 0; }
+.ss-topbar-right { min-width: 0; }
+
+.ss-location-list, .ss-location-item, .ss-map-card-head > div,
+.ss-drawer-title-row > div, .ss-modal-head > div, .ss-task-title-row {
+  min-width: 0;
+}
+.ss-map-card-head > div > strong,
+.ss-location-copy strong,
+.ss-location-copy small,
+.ss-drawer-title-row h2,
+.ss-drawer-title-row p,
+.ss-modal-head h3,
+.ss-modal-copy h2,
+.ss-modal-intro,
+.ss-bench-cite p,
+.ss-task-card,
+.ss-task-title-row strong,
+.ss-task-desc,
+.ss-task-verif {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.ss-task-card { min-width: 0; overflow: hidden; }
+.ss-room-drawer { overflow-x: hidden; }
+.ss-zone-name { max-width: 240px; min-width: 0; }
+.ss-zone-name strong, .ss-zone-name small { white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
+.ss-zone-table td:first-child { white-space: normal; min-width: 175px; }
+.ss-equipment-row > strong, .ss-schedule-row > strong { min-width: 0; overflow-wrap: anywhere; }
+.ss-mobile-more-panel { background: #f9faf4; }
+
+@media (max-width: 1180px) {
+  .ss-org-switch { width: 34px; min-height: 34px; justify-content: center; padding: 0; }
+  .ss-org-switch > span { display: none; }
+  .ss-topbar-date, .ss-topbar-divider { display: none; }
+}
+@media (max-width: 960px) {
+  .ss-breadcrumb-sep, .ss-breadcrumb > span:last-child { display: none; }
+  .ss-breadcrumb strong { max-width: 100%; }
+}
+@media (max-width: 700px) {
+  .ss-topbar { padding: 0 12px; gap: 8px; }
+  .ss-topbar-right { gap: 6px; }
+  .ss-org-switch { width: 32px; min-width: 32px; min-height: 32px; }
+  .ss-connection { padding: 3px 6px; font-size: 10px; }
+  .ss-content { padding-bottom: 128px; }
+  .ss-select-wrap { width: auto; min-width: 0; padding: 6px 8px; gap: 6px; }
+  .ss-select-wrap select { width: auto; min-width: 0; font-size: 11.5px; padding-right: 4px; }
+  .ss-zone-table th { white-space: normal; line-height: 1.25; }
+}

@@ -1,5 +1,62 @@
 const WEEKDAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+const CANONICAL_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const DAILY_LABELS = new Set(['everyday', 'daily', 'all days']);
+
+export function canonicalScheduleDay(day) {
+  const normalized = String(day || '').trim().toLowerCase();
+  if (DAILY_LABELS.has(normalized)) return 'Everyday';
+  const index = WEEKDAYS.indexOf(normalized);
+  return index >= 0 ? CANONICAL_DAYS[index] : '';
+}
+
+function scheduleToDaySegments(schedule) {
+  const label = String(schedule?.day_of_week || '').trim().toLowerCase();
+  const start = timeToMinutes(schedule?.start_time);
+  const end = timeToMinutes(schedule?.end_time);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end === start) return [];
+  const days = DAILY_LABELS.has(label) ? WEEKDAYS.map((_, index) => index) : [WEEKDAYS.indexOf(label)];
+  const segments = [];
+  for (const day of days) {
+    if (day < 0) continue;
+    if (end > start) {
+      segments.push([day, start, end]);
+    } else {
+      segments.push([day, start, 24 * 60]);
+      segments.push([(day + 1) % 7, 0, end]);
+    }
+  }
+  return segments;
+}
+
+export function validateScheduleEntry(candidate, existingSchedules = []) {
+  const canonicalDay = canonicalScheduleDay(candidate?.day_of_week);
+  if (!canonicalDay) return 'Select a valid day of the week or Everyday.';
+  const start = timeToMinutes(candidate?.start_time);
+  const end = timeToMinutes(candidate?.end_time);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return 'Enter valid start and end times.';
+  if (start === end) return 'Start time and end time cannot be the same.';
+
+  const newSegments = scheduleToDaySegments({ ...candidate, day_of_week: canonicalDay });
+  for (const existing of existingSchedules) {
+    const existingSegments = scheduleToDaySegments(existing);
+    for (const [dayA, startA, endA] of newSegments) {
+      for (const [dayB, startB, endB] of existingSegments) {
+        if (dayA === dayB && Math.max(startA, startB) < Math.min(endA, endB)) {
+          return `Schedule overlaps with existing ${existing.day_of_week} (${String(existing.start_time).slice(0, 5)}–${String(existing.end_time).slice(0, 5)}) window.`;
+        }
+      }
+    }
+  }
+  return '';
+}
+
+export function slabCoversHour(slab, hour) {
+  const start = Number(slab?.start_hour);
+  const end = Number(slab?.end_hour);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return false;
+  if (start <= end) return hour >= start && hour <= end;
+  return hour >= start || hour <= end;
+}
 
 export function timeToMinutes(value) {
   const [hours = '0', minutes = '0'] = String(value || '0:0').split(':');

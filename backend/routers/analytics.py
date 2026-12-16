@@ -16,14 +16,12 @@ from rate_limiter import alert_limiter
 
 router = APIRouter(prefix="/api/v1", tags=["Analytics, Tasks & Benchmarks"])
 
-# ───────────────────────────────────────────────────────────────────────────
 # Authoritative ECBC 2017 & BEE Reference Benchmarks
 # References:
 #   - Energy Conservation Building Code (ECBC) 2017, Bureau of Energy Efficiency (BEE),
 #     Ministry of Power, Government of India (Table 11.1 & 11.2, Composite Climate Zone).
 #   - BEE Star Rating Scheme for Commercial Buildings (Baseline EPIs).
 #   - GRIHA v2019 Indian Green Building Rating System.
-# ───────────────────────────────────────────────────────────────────────────
 ECBC_BENCHMARKS = {
     "office": {
         "label": "Commercial Office — ECBC 2017 Compliant (Standard Code Baseline)",
@@ -42,14 +40,6 @@ ECBC_BENCHMARKS = {
         "year": 2017,
     },
     "office_super": {
-        "label": "Commercial Office — Super ECBC (50% Energy Savings / Near-Zero Target)",
-        "kwh_per_sqm_year": 90.0,
-        "benchmark_type": "statutory_code",
-        "climate_zone": "Composite / Warm-Humid Standard (Daytime 8-10h)",
-        "source": "ECBC 2017 Section 1.2 & Appendix E, BEE India (Statutory Super ECBC Tier for ultra-efficient buildings)",
-        "year": 2017,
-    },
-    "office_ultra": {
         "label": "Commercial Office — Super ECBC (50% Energy Savings / Near-Zero Target)",
         "kwh_per_sqm_year": 90.0,
         "benchmark_type": "statutory_code",
@@ -132,7 +122,7 @@ ECBC_BENCHMARKS = {
 }
 
 
-# ── Actionable Tasks & Audit Register ──────────────────────────────────────
+# Actionable Tasks & Audit Register
 
 
 @router.get("/tasks/", response_model=List[schemas.AuditTaskView])
@@ -200,7 +190,7 @@ def delete_task(
     crud.delete_audit_task(db, task)
 
 
-# ── Bill Trends & Anomaly Detection (>20% Rolling Average) ────────────────
+# Bill Trends & Anomaly Detection (>20% Rolling Average)
 
 
 @router.get("/analytics/bill-trends/", response_model=List[schemas.BillTrendItem])
@@ -255,7 +245,7 @@ def get_bill_trends(
     return trend_items
 
 
-# ── Next-Month Bill Forecasting (Local Regression ML) ──────────────────────
+# Next-Month Bill Forecasting (Linear Regression)
 
 
 @router.get("/analytics/forecast/", response_model=schemas.BillForecastView)
@@ -285,12 +275,15 @@ def get_bill_forecast(
     effective_tariff = context.organization.effective_tariff_rate or 8.0
 
     if len(sorted_months) >= 2:
-        # Linear Regression ML Model
-        # X: 0, 1, ..., n-1
-        # Y: monthly amounts
-        n = len(sorted_months)
-        x_vals = list(range(n))
+        # Linear regression keyed on actual calendar month index so gaps between bills are respected
+        def _ym_index(ym: str) -> int:
+            yr, mo = map(int, ym.split("-"))
+            return yr * 12 + (mo - 1)
+
+        base_ym = _ym_index(sorted_months[0])
+        x_vals = [_ym_index(m) - base_ym for m in sorted_months]
         y_vals = [monthly_map[m] for m in sorted_months]
+        n = len(sorted_months)
 
         x_mean = sum(x_vals) / n
         y_mean = sum(y_vals) / n
@@ -301,21 +294,19 @@ def get_bill_forecast(
         slope = numerator / denominator if denominator != 0 else 0.0
         intercept = y_mean - slope * x_mean
 
-        # Predict next month (X = n)
-        pred_amount = max(0.0, intercept + slope * n)
-
-        # R² Calculation
-        ss_tot = sum((y - y_mean) ** 2 for y in y_vals)
-        ss_res = sum((y_vals[i] - (intercept + slope * x_vals[i])) ** 2 for i in range(n))
-        r2 = max(0.0, min(1.0, 1.0 - (ss_res / ss_tot))) if ss_tot > 0 else 1.0
-
-        # Calculate next month label
         last_dt = datetime.strptime(sorted_months[-1], "%Y-%m")
         if last_dt.month == 12:
             next_dt = datetime(last_dt.year + 1, 1, 1)
         else:
             next_dt = datetime(last_dt.year, last_dt.month + 1, 1)
         next_month_str = next_dt.strftime("%Y-%m")
+        next_x = (next_dt.year * 12 + (next_dt.month - 1)) - base_ym
+
+        pred_amount = max(0.0, intercept + slope * next_x)
+
+        ss_tot = sum((y - y_mean) ** 2 for y in y_vals)
+        ss_res = sum((y_vals[i] - (intercept + slope * x_vals[i])) ** 2 for i in range(n))
+        r2 = max(0.0, min(1.0, 1.0 - (ss_res / ss_tot))) if ss_tot > 0 else 1.0
 
         # Trend classification
         pct_change = (slope / y_mean) if y_mean > 0 else 0
@@ -370,7 +361,7 @@ def get_bill_forecast(
     )
 
 
-# ── ECBC / BEE Regulatory Benchmarking ─────────────────────────────────────
+# ECBC / BEE Regulatory Benchmarking
 
 
 @router.get("/analytics/benchmarks/{room_id}", response_model=schemas.BenchmarkComparisonView)
@@ -394,6 +385,8 @@ def get_room_benchmark(
     z_type = (zone_type or room.zone_type or "general").strip().lower()
     if z_type == "laboratory":
         z_type = "lab"
+    elif z_type == "office_ultra":
+        z_type = "office_super"
     benchmark_info = ECBC_BENCHMARKS.get(z_type)
     if not benchmark_info:
         # Fallback to org-level category mapping or general
@@ -451,7 +444,7 @@ def get_room_benchmark(
     )
 
 
-# ── Automated Email Alerts Dispatch Workflow ──────────────────────────────
+# Automated Email Alerts Dispatch Workflow
 
 
 @router.post("/analytics/alerts/dispatch/")

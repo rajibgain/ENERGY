@@ -14,7 +14,7 @@ if BASE_DIR not in sys.path:
 load_dotenv(os.path.join(BASE_DIR, ".env"))
 
 import models
-from database import Base, SQLALCHEMY_DATABASE_URL
+from database import SQLALCHEMY_DATABASE_URL
 
 config = context.config
 

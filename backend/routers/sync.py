@@ -63,7 +63,7 @@ def create_room(
 @router.get("/rooms/", response_model=List[schemas.Room])
 def read_rooms(
     skip: int = Query(0, ge=0),
-    limit: int = Query(100, ge=1, le=250),
+    limit: int | None = Query(None, ge=1, le=2000),
     context: AuthContext = Depends(require_roles("owner", "admin", "manager", "staff")),
     db: Session = Depends(get_db),
 ):
@@ -322,9 +322,9 @@ def upload_schedules_csv(
                 )
             try:
                 schedule = schemas.ScheduleCreate(
-                    day_of_week=row.get(field_map["day_of_week"], "").strip(),
-                    start_time=row.get(field_map["start_time"], "").strip(),
-                    end_time=row.get(field_map["end_time"], "").strip(),
+                    day_of_week=(row.get(field_map["day_of_week"]) or "").strip(),
+                    start_time=(row.get(field_map["start_time"]) or "").strip(),
+                    end_time=(row.get(field_map["end_time"]) or "").strip(),
                 )
                 slot_key = (schedule.day_of_week.lower(), schedule.start_time, schedule.end_time)
                 # Exact duplicate check
@@ -595,8 +595,8 @@ def upload_meter_csv(
                     status_code=413,
                     detail=f"CSV files may contain at most {MAX_METER_CSV_ROWS} meter rows.",
                 )
-            raw_ts = row.get(header_map[ts_key], "")
-            raw_kwh = row.get(header_map[kwh_key], "")
+            raw_ts = (row.get(header_map[ts_key]) or "").strip()
+            raw_kwh = (row.get(header_map[kwh_key]) or "").strip()
 
             if not raw_ts or not raw_kwh:
                 continue
@@ -619,7 +619,7 @@ def upload_meter_csv(
             # Optional room association
             matched_room_id = None
             if room_key:
-                raw_room_name = row.get(header_map[room_key], "").strip()
+                raw_room_name = (row.get(header_map[room_key]) or "").strip()
                 if raw_room_name:
                     matched_room_id = org_rooms.get(raw_room_name.lower())
                     if not matched_room_id:
@@ -628,14 +628,16 @@ def upload_meter_csv(
             # Optional interval minutes
             interval_mins = 60
             if interval_key:
-                try:
-                    interval_mins = int(row.get(header_map[interval_key], "60"))
-                except ValueError:
-                    add_warning(f"Row {row_idx}: invalid interval; row ignored.")
-                    continue
-                if interval_mins < 1 or interval_mins > 1440:
-                    add_warning(f"Row {row_idx}: interval must be from 1 to 1440 minutes; row ignored.")
-                    continue
+                raw_interval = (row.get(header_map[interval_key]) or "").strip()
+                if raw_interval:
+                    try:
+                        interval_mins = int(raw_interval)
+                    except (ValueError, TypeError):
+                        add_warning(f"Row {row_idx}: invalid interval; row ignored.")
+                        continue
+                    if interval_mins < 1 or interval_mins > 1440:
+                        add_warning(f"Row {row_idx}: interval must be from 1 to 1440 minutes; row ignored.")
+                        continue
 
             readings.append(models.MeterReading(
                 organization_id=context.organization.id,
@@ -677,7 +679,7 @@ def list_meter_readings(
     db: Session = Depends(get_db),
 ):
     query = db.query(models.MeterReading).filter(models.MeterReading.organization_id == context.organization.id)
-    if room_id:
+    if room_id is not None:
         query = query.filter(models.MeterReading.room_id == room_id)
     return query.order_by(models.MeterReading.timestamp.desc()).limit(limit).all()
 

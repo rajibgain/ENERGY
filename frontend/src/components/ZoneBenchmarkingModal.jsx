@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BookOpen } from 'lucide-react';
-import { fetchZoneBenchmark } from '../services/api';
+import { BookOpen, Check, X } from 'lucide-react';
+import { errorMessage, fetchZoneBenchmark } from '../services/api';
 import { roomEstimate } from '../utils/energyModel';
 
 const ECBC_PRESETS = [
@@ -18,12 +18,16 @@ const ECBC_PRESETS = [
   { id: 'general', label: 'General / Common Room (120 units/m²/yr)', type: 'indicative_space', epi: 120 },
 ];
 
+const ROOM_PRESET_ALIASES = { laboratory: 'lab', hospitality: 'hotel', auditorium: 'classroom', utility: 'general' };
+
 export default function ZoneBenchmarkingModal({ room, organization, onClose, isDemo }) {
   const initialArea = room?.area_sqm || 50;
-  const initialType = ECBC_PRESETS.some((p) => p.id === room?.zone_type) ? room.zone_type : (room?.zone_type === 'laboratory' ? 'lab' : 'office');
+  const initialType = ECBC_PRESETS.some((p) => p.id === room?.zone_type)
+    ? room.zone_type
+    : (ROOM_PRESET_ALIASES[room?.zone_type] || 'office');
   const [area, setArea] = useState(initialArea);
   const [zoneType, setZoneType] = useState(initialType);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(!isDemo);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
 
@@ -60,35 +64,44 @@ export default function ZoneBenchmarkingModal({ room, organization, onClose, isD
     };
   }, [organization]);
 
-  const loadBenchmark = useCallback(async (currentArea, currentType) => {
+  const loadBenchmark = useCallback(async (rawArea, currentType) => {
     if (!room) return;
+    const numericArea = Number(rawArea);
+    if (!Number.isFinite(numericArea) || numericArea < 1) {
+      setError('Enter a valid room floor area of at least 1 m².');
+      return;
+    }
     setLoading(true);
     setError('');
     try {
       if (isDemo) {
-        setData(buildDemoBenchmark(room, currentArea, currentType));
+        setData(buildDemoBenchmark(room, numericArea, currentType));
       } else {
-        const res = await fetchZoneBenchmark(room.id, currentArea, currentType);
+        const res = await fetchZoneBenchmark(room.id, numericArea, currentType);
         setData(res);
       }
-    } catch {
-      setError('Could not retrieve benchmark analysis.');
+    } catch (err) {
+      setError(errorMessage(err, 'Could not retrieve benchmark analysis.'));
     } finally {
       setLoading(false);
     }
   }, [room, isDemo, buildDemoBenchmark]);
 
   useEffect(() => {
-    if (!room) return;
+    if (!room) return undefined;
     let cancelled = false;
     if (isDemo) {
       Promise.resolve().then(() => {
-        if (!cancelled) setData(buildDemoBenchmark(room, initialArea, initialType));
+        if (!cancelled) {
+          setData(buildDemoBenchmark(room, initialArea, initialType));
+          setLoading(false);
+        }
       });
     } else {
       fetchZoneBenchmark(room.id, initialArea, initialType)
         .then((res) => { if (!cancelled) setData(res); })
-        .catch(() => { if (!cancelled) setError('Could not retrieve benchmark analysis.'); });
+        .catch((err) => { if (!cancelled) setError(errorMessage(err, 'Could not retrieve benchmark analysis.')); })
+        .finally(() => { if (!cancelled) setLoading(false); });
     }
     return () => { cancelled = true; };
   }, [room, isDemo, initialArea, initialType, buildDemoBenchmark]);
@@ -103,31 +116,32 @@ export default function ZoneBenchmarkingModal({ room, organization, onClose, isD
 
   const handleApply = (e) => {
     e.preventDefault();
-    loadBenchmark(Number(area), zoneType);
+    void loadBenchmark(area, zoneType);
   };
 
   if (!room) return null;
 
   return (
     <div className="ss-modal-backdrop" onClick={onClose}>
-      <div className="ss-modal" role="dialog" aria-modal="true" aria-label="Room Efficiency Score" style={{ maxWidth: '580px' }} onClick={(e) => e.stopPropagation()}>
+      <div className="ss-modal ss-bench-modal" role="dialog" aria-modal="true" aria-labelledby="ss-bench-title" onClick={(e) => e.stopPropagation()}>
         <div className="ss-modal-head">
           <div>
-            <span style={{ fontSize: '10px', color: '#798076', letterSpacing: '0.12em', textTransform: 'uppercase' }}>
-              ROOM EFFICIENCY CHECK
-            </span>
-            <h3 style={{ margin: '2px 0 0' }}>{room.name} — Efficiency Score</h3>
+            <span className="ss-bench-kicker">ROOM EFFICIENCY CHECK</span>
+            <h3 id="ss-bench-title">{room.name} — Efficiency Score</h3>
           </div>
-          <button className="ss-modal-close" onClick={onClose}>✕</button>
+          <button type="button" className="ss-modal-close" onClick={onClose} aria-label="Close efficiency check">
+            <X size={16} />
+          </button>
         </div>
 
-        <form onSubmit={handleApply} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', margin: '14px 0 18px' }}>
+        <form className="ss-bench-form" onSubmit={handleApply}>
           <label className="ss-form-label">
             <span>Room Size (m² / sq. meters)</span>
             <input
               type="number"
               min="1"
-              step="0.5"
+              step="any"
+              required
               value={area}
               onChange={(e) => setArea(e.target.value)}
             />
@@ -143,105 +157,68 @@ export default function ZoneBenchmarkingModal({ room, organization, onClose, isD
               ))}
             </select>
           </label>
-          <div style={{ gridColumn: 'span 2', display: 'flex', justifyContent: 'flex-end' }}>
-            <button type="submit" className="ss-btn-subtle" style={{ fontSize: '11px' }}>
-              Update Efficiency Score
+          <div className="ss-bench-submit">
+            <button type="submit" className="ss-btn-subtle" disabled={loading}>
+              {loading ? 'Updating…' : 'Update Efficiency Score'}
             </button>
           </div>
         </form>
 
         {loading ? (
-          <div style={{ textAlign: 'center', padding: '30px', color: '#798076' }}>
+          <div className="ss-bench-loading">
             Checking against India (BEE / ECBC) efficiency targets…
           </div>
         ) : error ? (
-          <div style={{ padding: '12px', background: '#fee', color: '#922', borderRadius: '6px', fontSize: '13px' }}>
+          <div className="ss-feedback-banner is-error" role="alert">
             {error}
           </div>
         ) : data ? (
-          <div style={{ display: 'grid', gap: '14px' }}>
-            <div style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr',
-              gap: '12px',
-              padding: '16px',
-              borderRadius: '8px',
-              background: data.rating === 'efficient' ? '#f0f9e8' : data.rating === 'standard' ? '#fdf8eb' : '#fff5f2',
-              border: `1px solid ${data.rating === 'efficient' ? '#bce59e' : data.rating === 'standard' ? '#f6df9d' : '#f8c7b8'}`,
-            }}>
+          <div className="ss-bench-body">
+            <div className={`ss-bench-score-card is-${data.rating}`}>
               <div>
-                <small style={{ color: '#566055', textTransform: 'uppercase', fontSize: '10px', letterSpacing: '0.08em' }}>
-                  Your Room’s Yearly Use per m²
-                </small>
-                <div style={{ fontSize: '24px', fontWeight: 700, color: '#19362a', marginTop: '2px' }}>
-                  {data.epi_kwh_sqm_year} <span style={{ fontSize: '12px', fontWeight: 400 }}>units/m²/yr</span>
+                <small className="ss-bench-metric-label">Your Room’s Yearly Use per m²</small>
+                <div className="ss-bench-metric-value">
+                  {data.epi_kwh_sqm_year} <span>units/m²/yr</span>
                 </div>
-                <span style={{ fontSize: '11px', color: '#566055' }}>
+                <span className="ss-bench-metric-note">
                   {data.percentage_difference > 0 ? `${data.percentage_difference}% higher than target` : `${Math.abs(data.percentage_difference)}% better than target`} (lower is better)
                 </span>
               </div>
 
               <div>
-                <small style={{ color: '#566055', textTransform: 'uppercase', fontSize: '10px', letterSpacing: '0.08em' }}>
-                  India Standard Target
-                </small>
-                <div style={{ fontSize: '24px', fontWeight: 700, color: '#4a5b48', marginTop: '2px' }}>
-                  {data.benchmark_epi} <span style={{ fontSize: '12px', fontWeight: 400 }}>units/m²/yr</span>
+                <small className="ss-bench-metric-label">India Standard Target</small>
+                <div className="ss-bench-metric-value is-target">
+                  {data.benchmark_epi} <span>units/m²/yr</span>
                 </div>
-                <div style={{ display: 'flex', gap: '6px', marginTop: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-                  <span style={{
-                    display: 'inline-block',
-                    padding: '2px 8px',
-                    borderRadius: '10px',
-                    fontSize: '11px',
-                    fontWeight: 600,
-                    textTransform: 'uppercase',
-                    background: data.rating === 'efficient' ? '#386629' : data.rating === 'standard' ? '#b27b00' : '#b54724',
-                    color: '#fff',
-                  }}>
-                    {data.rating === 'efficient' ? '✓ Very Efficient' : data.rating === 'standard' ? 'Meets Standard' : 'Uses More Than Target'}
+                <div className="ss-bench-badges">
+                  <span className={`ss-bench-badge is-${data.rating}`}>
+                    {data.rating === 'efficient' && <Check size={12} aria-hidden="true" />}
+                    {data.rating === 'efficient' ? 'Very Efficient' : data.rating === 'standard' ? 'Meets Standard' : 'Uses More Than Target'}
                   </span>
-                  <span style={{
-                    display: 'inline-block',
-                    padding: '2px 8px',
-                    borderRadius: '10px',
-                    fontSize: '10px',
-                    fontWeight: 600,
-                    textTransform: 'uppercase',
-                    background: data.benchmark_type === 'statutory_code' ? '#19362a' : '#4a5b48',
-                    color: '#f0f9e8',
-                  }}>
+                  <span className={`ss-bench-badge ${data.benchmark_type === 'statutory_code' ? 'is-code' : 'is-guideline'}`}>
                     {data.benchmark_type === 'statutory_code' ? 'Official Building Code' : 'Room Guideline'}
                   </span>
                 </div>
               </div>
             </div>
 
-            <div style={{
-              background: '#f8f8f2',
-              border: '1px solid #e1e3d8',
-              borderRadius: '6px',
-              padding: '12px 14px',
-              fontSize: '12px',
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 600, color: '#19362a' }}>
-                  <BookOpen size={13} />
+            <div className="ss-bench-cite">
+              <div className="ss-bench-cite-head">
+                <div className="ss-bench-cite-title">
+                  <BookOpen size={14} />
                   <span>Reference Standard ({data.benchmark_year})</span>
                 </div>
-                <span style={{ fontSize: '10px', color: '#798076', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                <span className="ss-bench-cite-zone">
                   {data.climate_zone || 'India Standard'}
                 </span>
               </div>
-              <p style={{ margin: 0, color: '#566055', lineHeight: 1.4 }}>
-                {data.source_citation}
-              </p>
+              <p>{data.source_citation}</p>
             </div>
           </div>
         ) : null}
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '18px' }}>
-          <button className="ss-btn-subtle" onClick={onClose}>Close</button>
+        <div className="ss-bench-footer">
+          <button type="button" className="ss-btn-subtle" onClick={onClose}>Close</button>
         </div>
       </div>
     </div>

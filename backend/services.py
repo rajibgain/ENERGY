@@ -40,17 +40,6 @@ def schedule_to_segments(day_label: str, start_val, end_val) -> list[tuple[int, 
     return segments
 
 
-def schedules_overlap(day1: str, start1, end1, day2: str, start2, end2) -> bool:
-    """Returns True if two schedule intervals intersect on any common calendar day."""
-    segs1 = schedule_to_segments(day1, start1, end1)
-    segs2 = schedule_to_segments(day2, start2, end2)
-    for d1, s1, e1 in segs1:
-        for d2, s2, e2 in segs2:
-            if d1 == d2 and max(s1, s2) < min(e1, e2):
-                return True
-    return False
-
-
 def find_overlapping_schedule(existing_schedules, day: str, start, end):
     """Finds the first existing schedule that overlaps with the proposed (day, start, end)."""
     new_segs = schedule_to_segments(day, start, end)
@@ -67,22 +56,10 @@ def _scheduled_hours_per_day(schedules):
     """Average weekly schedule coverage, merging overlaps so a zone is not counted twice."""
     intervals_by_day = [[] for _ in _WEEKDAYS]
     for schedule in schedules:
-        label = str(schedule.day_of_week or "").strip().lower()
-        start = schedule.start_time.hour * 60 + schedule.start_time.minute
-        end = schedule.end_time.hour * 60 + schedule.end_time.minute
-        if start == end:
-            continue
-        if end < start:
-            end += 24 * 60
-        days = range(7) if label in {"everyday", "daily", "all days"} else [_WEEKDAYS.index(label) if label in _WEEKDAYS else -1]
-        for day in days:
-            if day < 0:
-                continue
-            if end <= 24 * 60:
-                intervals_by_day[day].append((start, end))
-            else:
-                intervals_by_day[day].append((start, 24 * 60))
-                intervals_by_day[(day + 1) % 7].append((0, end - 24 * 60))
+        for day_idx, start_m, end_m in schedule_to_segments(
+            schedule.day_of_week, schedule.start_time, schedule.end_time
+        ):
+            intervals_by_day[day_idx].append((start_m, end_m))
 
     weekly_minutes = 0
     for intervals in intervals_by_day:

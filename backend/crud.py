@@ -1,5 +1,5 @@
-from datetime import datetime
 from fastapi import HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.exc import IntegrityError
 
@@ -84,6 +84,9 @@ def create_room(db: Session, room: schemas.RoomCreate, organization_id: int):
 
 def update_room(db: Session, room: models.Room, updates: schemas.RoomUpdate, organization_id: int):
     data = updates.model_dump(exclude_unset=True)
+    for required_field in ("name", "block", "zone_type"):
+        if required_field in data and data[required_field] is None:
+            raise HTTPException(status_code=422, detail=f"{required_field.replace('_', ' ').title()} cannot be null.")
     if "site_id" in data and data["site_id"] is not None:
         if not get_site(db, data["site_id"], organization_id):
             raise ValueError("Choose a location in this organization.")
@@ -144,10 +147,11 @@ def delete_schedule(db: Session, schedule_id: int, room_id: int) -> bool:
 
 
 def create_schedule(db: Session, schedule: schemas.ScheduleCreate, room_id: int):
-    # 1. Exact match check
+    day_label = schemas.canonical_schedule_day(schedule.day_of_week)
+    # 1. Exact match check (case-insensitive)
     existing = db.query(models.Schedule).filter(
         models.Schedule.room_id == room_id,
-        models.Schedule.day_of_week == schedule.day_of_week.strip(),
+        func.lower(models.Schedule.day_of_week) == day_label.lower(),
         models.Schedule.start_time == schedule.start_time,
         models.Schedule.end_time == schedule.end_time,
     ).first()
@@ -158,7 +162,7 @@ def create_schedule(db: Session, schedule: schemas.ScheduleCreate, room_id: int)
     existing_schedules = db.query(models.Schedule).filter(models.Schedule.room_id == room_id).all()
     overlap = services.find_overlapping_schedule(
         existing_schedules,
-        schedule.day_of_week.strip(),
+        day_label,
         schedule.start_time,
         schedule.end_time,
     )
@@ -170,7 +174,7 @@ def create_schedule(db: Session, schedule: schemas.ScheduleCreate, room_id: int)
         )
 
     db_schedule = models.Schedule(
-        day_of_week=schedule.day_of_week.strip(),
+        day_of_week=day_label,
         start_time=schedule.start_time,
         end_time=schedule.end_time,
         room_id=room_id,
@@ -183,7 +187,7 @@ def create_schedule(db: Session, schedule: schemas.ScheduleCreate, room_id: int)
         db.rollback()
         existing = db.query(models.Schedule).filter(
             models.Schedule.room_id == room_id,
-            models.Schedule.day_of_week == schedule.day_of_week.strip(),
+            func.lower(models.Schedule.day_of_week) == day_label.lower(),
             models.Schedule.start_time == schedule.start_time,
             models.Schedule.end_time == schedule.end_time,
         ).first()
@@ -234,11 +238,22 @@ def create_audit_task(db: Session, task_in: schemas.AuditTaskCreate, organizatio
 
 def update_audit_task(db: Session, task: models.AuditTask, updates: schemas.AuditTaskUpdate, tariff_rate: float = 8.0):
     data = updates.model_dump(exclude_unset=True)
+    for required_field in ("title", "description", "priority", "status"):
+        if required_field in data and data[required_field] is None:
+            raise HTTPException(status_code=422, detail=f"{required_field.replace('_', ' ').title()} cannot be null.")
     if "status" in data:
         if data["status"] == "completed" and task.status != "completed":
             task.completed_at = models.utc_now()
         elif data["status"] != "completed":
             task.completed_at = None
+
+    next_before = data["before_reading_kwh"] if "before_reading_kwh" in data else task.before_reading_kwh
+    next_after = data["after_reading_kwh"] if "after_reading_kwh" in data else task.after_reading_kwh
+    if next_before is not None and next_after is not None and next_after > next_before:
+        raise HTTPException(
+            status_code=422,
+            detail="After reading (kWh) cannot exceed before reading (kWh).",
+        )
 
     for key, value in data.items():
         if isinstance(value, str):
@@ -247,9 +262,12 @@ def update_audit_task(db: Session, task: models.AuditTask, updates: schemas.Audi
 
     # Automatically compute verified savings if before and after readings are set
     if task.before_reading_kwh is not None and task.after_reading_kwh is not None:
-        diff_kwh = max(0.0, task.before_reading_kwh - task.after_reading_kwh)
+        diff_kwh = task.before_reading_kwh - task.after_reading_kwh
         task.verified_savings_kwh = round(diff_kwh, 2)
         task.verified_savings_inr = round(diff_kwh * tariff_rate, 2)
+    elif "before_reading_kwh" in data or "after_reading_kwh" in data:
+        task.verified_savings_kwh = None
+        task.verified_savings_inr = None
 
     db.commit()
     db.refresh(task)

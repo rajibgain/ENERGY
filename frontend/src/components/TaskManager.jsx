@@ -1,33 +1,47 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  CheckCircle2, Plus, Check, Trash2, User, Calendar
+  Calendar, Check, CheckCircle2, Edit3, Plus, RotateCcw, Trash2, User, X,
 } from 'lucide-react';
 import { createTask, updateTask, deleteTask, errorMessage } from '../services/api';
 import { validateVerificationReadings } from '../utils/taskValidation';
 
-export default function TaskManager({ tasks, setTasks, rooms, organization, onRefresh, isDemo, canManage }) {
+const EMPTY_TASK_DRAFT = {
+  title: '',
+  description: '',
+  assigned_to: '',
+  priority: 'medium',
+  due_date: '',
+  room_id: '',
+};
+
+export default function TaskManager({
+  tasks, setTasks, rooms, organization, onRefresh, isDemo, canManage, canDelete = false,
+}) {
   const [filter, setFilter] = useState('all');
-  const [createModal, setCreateModal] = useState(false);
-  const [verifyModal, setVerifyModal] = useState(null); // task object when verifying
-  const [draft, setDraft] = useState({
-    title: '',
-    description: '',
-    assigned_to: '',
-    priority: 'medium',
-    due_date: '',
-    room_id: '',
-  });
+  const [taskModal, setTaskModal] = useState(false);
+  const [editingTask, setEditingTask] = useState(null);
+  const [verifyModal, setVerifyModal] = useState(null);
+  const [draft, setDraft] = useState(EMPTY_TASK_DRAFT);
   const [verifyReadings, setVerifyReadings] = useState({ before_kwh: '', after_kwh: '' });
   const [busy, setBusy] = useState(false);
-  const [toast, setToast] = useState('');
+  const [toast, setToast] = useState(null);
   const [modalError, setModalError] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const demoSeqRef = useRef(850);
 
   useEffect(() => {
-    if (!createModal && !verifyModal) return undefined;
+    if (!toast) return undefined;
+    const timer = window.setTimeout(() => setToast(null), 4200);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  useEffect(() => {
+    if (!taskModal && !verifyModal) return undefined;
     const onKeyDown = (event) => {
       if (event.key !== 'Escape' || busy) return;
-      if (createModal) {
-        setCreateModal(false);
+      if (taskModal) {
+        setTaskModal(false);
+        setEditingTask(null);
         setModalError('');
       }
       if (verifyModal) {
@@ -37,100 +51,150 @@ export default function TaskManager({ tasks, setTasks, rooms, organization, onRe
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [createModal, verifyModal, busy]);
+  }, [taskModal, verifyModal, busy]);
 
-  const tariff = organization?.tariffRate || 8.0;
+  const tariff = Number(organization?.tariffRate ?? 8.0);
 
   const filteredTasks = (tasks || []).filter((task) => {
     if (filter === 'all') return true;
     return task.status === filter;
   });
 
-  const handleCreate = async (e) => {
+  const openCreateModal = () => {
+    setEditingTask(null);
+    setDraft(EMPTY_TASK_DRAFT);
+    setModalError('');
+    setTaskModal(true);
+  };
+
+  const openEditModal = (task) => {
+    setEditingTask(task);
+    setDraft({
+      title: task.title || '',
+      description: task.description || '',
+      assigned_to: task.assigned_to || '',
+      priority: task.priority || 'medium',
+      due_date: task.due_date || '',
+      room_id: task.room_id != null ? String(task.room_id) : '',
+    });
+    setModalError('');
+    setTaskModal(true);
+  };
+
+  const closeTaskModal = () => {
+    if (busy) return;
+    setTaskModal(false);
+    setEditingTask(null);
+    setModalError('');
+  };
+
+  const handleSaveTask = async (e) => {
     e.preventDefault();
     if (!draft.title.trim()) {
       setModalError('Enter a task title.');
       return;
     }
     setModalError('');
+    const payload = {
+      title: draft.title.trim(),
+      description: draft.description.trim(),
+      assigned_to: draft.assigned_to.trim() || null,
+      priority: draft.priority,
+      due_date: draft.due_date || null,
+      room_id: draft.room_id ? Number(draft.room_id) : null,
+    };
+
     if (isDemo) {
-      const demoTask = {
-        id: Date.now(),
-        title: draft.title.trim(),
-        description: draft.description.trim(),
-        assigned_to: draft.assigned_to.trim() || null,
-        priority: draft.priority,
-        due_date: draft.due_date || null,
-        room_id: draft.room_id ? Number(draft.room_id) : null,
-        status: 'open',
-        before_reading_kwh: null,
-        after_reading_kwh: null,
-        verified_savings_kwh: null,
-        verified_savings_inr: null,
-        created_at: new Date().toISOString().slice(0, 10),
-      };
-      setTasks?.((prev) => [demoTask, ...(prev || [])]);
-      setDraft({ title: '', description: '', assigned_to: '', priority: 'medium', due_date: '', room_id: '' });
-      setToast('Demo task added to this browser session.');
-      setCreateModal(false);
+      if (editingTask) {
+        setTasks?.((prev) => (prev || []).map((item) => (
+          item.id === editingTask.id ? { ...item, ...payload } : item
+        )));
+        setToast({ text: 'Demo task updated.', isError: false });
+      } else {
+        demoSeqRef.current += 1;
+        const demoTask = {
+          id: demoSeqRef.current,
+          ...payload,
+          status: 'open',
+          before_reading_kwh: null,
+          after_reading_kwh: null,
+          verified_savings_kwh: null,
+          verified_savings_inr: null,
+          created_at: new Date().toISOString().slice(0, 10),
+        };
+        setTasks?.((prev) => [demoTask, ...(prev || [])]);
+        setToast({ text: 'Demo task added to this browser session.', isError: false });
+      }
+      setDraft(EMPTY_TASK_DRAFT);
+      setEditingTask(null);
+      setTaskModal(false);
       return;
     }
+
     setBusy(true);
     try {
-      await createTask({
-        title: draft.title.trim(),
-        description: draft.description.trim(),
-        assigned_to: draft.assigned_to.trim() || null,
-        priority: draft.priority,
-        due_date: draft.due_date || null,
-        room_id: draft.room_id ? Number(draft.room_id) : null,
-      });
-      setDraft({ title: '', description: '', assigned_to: '', priority: 'medium', due_date: '', room_id: '' });
-      setCreateModal(false);
-      setToast('Audit task created.');
+      if (editingTask) {
+        await updateTask(editingTask.id, payload);
+        setToast({ text: 'Audit task updated.', isError: false });
+      } else {
+        await createTask(payload);
+        setToast({ text: 'Audit task created.', isError: false });
+      }
+      setDraft(EMPTY_TASK_DRAFT);
+      setEditingTask(null);
+      setTaskModal(false);
       if (onRefresh) await onRefresh();
     } catch (err) {
-      setModalError(errorMessage(err, 'Failed to create task.'));
+      setModalError(errorMessage(err, 'Failed to save task.'));
     } finally {
       setBusy(false);
     }
   };
 
   const handleStatusChange = async (task, nextStatus) => {
+    if (busy) return;
     if (isDemo) {
       setTasks?.((prev) => (prev || []).map((item) => (
         item.id === task.id ? { ...item, status: nextStatus } : item
       )));
-      setToast(`Demo task marked ${nextStatus.replace('_', ' ')}.`);
+      setToast({ text: `Demo task marked ${nextStatus.replace('_', ' ')}.`, isError: false });
       return;
     }
+    setBusy(true);
     try {
       await updateTask(task.id, { status: nextStatus });
+      setToast({ text: `Task marked ${nextStatus.replace('_', ' ')}.`, isError: false });
       if (onRefresh) await onRefresh();
     } catch (err) {
-      setToast(errorMessage(err, 'Failed to update status.'));
+      setToast({ text: errorMessage(err, 'Failed to update task status.'), isError: true });
+    } finally {
+      setBusy(false);
     }
   };
 
   const handleDelete = async (task) => {
-    if (!window.confirm(`Delete audit task "${task.title}"?`)) return;
+    if (busy) return;
+    setConfirmDeleteId(null);
     if (isDemo) {
       setTasks?.((prev) => (prev || []).filter((item) => item.id !== task.id));
-      setToast('Demo task removed.');
+      setToast({ text: 'Demo task removed.', isError: false });
       return;
     }
+    setBusy(true);
     try {
       await deleteTask(task.id);
-      setToast('Audit task deleted.');
+      setToast({ text: 'Audit task deleted.', isError: false });
       if (onRefresh) await onRefresh();
     } catch (err) {
-      setToast(errorMessage(err, 'Failed to delete task.'));
+      setToast({ text: errorMessage(err, 'Failed to delete task.'), isError: true });
+    } finally {
+      setBusy(false);
     }
   };
 
   const handleSaveVerification = async (e) => {
     e.preventDefault();
-    if (!verifyModal) return;
+    if (!verifyModal || busy) return;
     const validation = validateVerificationReadings(verifyReadings.before_kwh, verifyReadings.after_kwh);
 
     if (!validation.ok) {
@@ -158,7 +222,7 @@ export default function TaskManager({ tasks, setTasks, rooms, organization, onRe
       )));
       setVerifyModal(null);
       setVerifyReadings({ before_kwh: '', after_kwh: '' });
-      setToast('Saved verified savings in demo session.');
+      setToast({ text: 'Saved verified savings in demo session.', isError: false });
       return;
     }
 
@@ -171,7 +235,7 @@ export default function TaskManager({ tasks, setTasks, rooms, organization, onRe
       });
       setVerifyModal(null);
       setVerifyReadings({ before_kwh: '', after_kwh: '' });
-      setToast('Verified meter savings logged successfully!');
+      setToast({ text: 'Verified meter savings logged successfully.', isError: false });
       if (onRefresh) await onRefresh();
     } catch (err) {
       setModalError(errorMessage(err, 'Failed to log verification.'));
@@ -183,7 +247,7 @@ export default function TaskManager({ tasks, setTasks, rooms, organization, onRe
   const calculatePreviewSavings = () => {
     const b = parseFloat(verifyReadings.before_kwh);
     const a = parseFloat(verifyReadings.after_kwh);
-    if (!isNaN(b) && !isNaN(a) && b >= 0 && a >= 0 && b >= a) {
+    if (!Number.isNaN(b) && !Number.isNaN(a) && b >= 0 && a >= 0 && b >= a) {
       const savedKwh = b - a;
       const savedInr = savedKwh * tariff;
       return { kwh: savedKwh.toFixed(1), inr: savedInr.toLocaleString('en-IN', { maximumFractionDigits: 0 }) };
@@ -202,21 +266,22 @@ export default function TaskManager({ tasks, setTasks, rooms, organization, onRe
           <p>List energy-saving fixes (like switching to LEDs or adding AC timers) and enter before-and-after meter readings to prove real savings.</p>
         </div>
         {canManage && (
-          <button className="ss-btn-subtle" onClick={() => { setModalError(''); setCreateModal(true); }}>
+          <button type="button" className="ss-btn-subtle" onClick={openCreateModal}>
             <Plus size={14} /> New Saving Task
           </button>
         )}
       </div>
 
-      <div className="ss-filter-tabs" style={{ display: 'flex', gap: '8px', margin: '14px 0 20px' }}>
-        {['all', 'open', 'in_progress', 'completed'].map((st) => (
+      <div className="ss-filter-tabs" role="tablist" aria-label="Filter saving tasks">
+        {['all', 'open', 'in_progress', 'completed', 'cancelled'].map((st) => (
           <button
             key={st}
+            type="button"
             className={'ss-tab-pill' + (filter === st ? ' is-active' : '')}
             onClick={() => setFilter(st)}
           >
             {st === 'all' ? 'All Tasks' : st.replace('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase())}
-            <span style={{ marginLeft: '6px', opacity: 0.7 }}>
+            <span className="ss-tab-count">
               {st === 'all' ? (tasks || []).length : (tasks || []).filter((t) => t.status === st).length}
             </span>
           </button>
@@ -224,8 +289,8 @@ export default function TaskManager({ tasks, setTasks, rooms, organization, onRe
       </div>
 
       {toast && (
-        <div style={{ padding: '8px 12px', background: '#eef2e6', color: '#19362a', borderRadius: '6px', fontSize: '12px', marginBottom: '14px' }}>
-          {toast}
+        <div className={`ss-feedback-banner ${toast.isError ? 'is-error' : 'is-success'}`} role={toast.isError ? 'alert' : 'status'}>
+          {toast.text}
         </div>
       )}
 
@@ -233,87 +298,59 @@ export default function TaskManager({ tasks, setTasks, rooms, organization, onRe
         <div className="ss-chart-empty">
           <div className="ss-empty-mark"><CheckCircle2 size={22} /></div>
           <strong>No tasks in this view</strong>
-          <span style={{ fontSize: '12px', color: '#798076' }}>Create actionable tasks to track repairs, retrofits, and HVAC tuning.</span>
+          <span className="ss-chart-empty-copy">Create actionable tasks to track repairs, retrofits, and HVAC tuning.</span>
         </div>
       ) : (
-        <div className="ss-tasks-grid" style={{ display: 'grid', gap: '12px' }}>
+        <div className="ss-tasks-grid">
           {filteredTasks.map((task) => {
             const roomObj = (rooms || []).find((r) => r.id === task.room_id);
+            const confirmingDelete = confirmDeleteId === task.id;
             return (
-              <div key={task.id} className="ss-task-card" style={{
-                background: '#fff',
-                border: '1px solid #e1e3d8',
-                borderRadius: '8px',
-                padding: '16px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '10px'
-              }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                  <div>
-                    <span className={`ss-badge ss-badge-${task.priority}`} style={{
-                      textTransform: 'uppercase', fontSize: '9px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px',
-                      background: task.priority === 'critical' || task.priority === 'high' ? '#fee' : '#edf3e4',
-                      color: task.priority === 'critical' || task.priority === 'high' ? '#922' : '#283618',
-                      marginRight: '8px'
-                    }}>
+              <article key={task.id} className="ss-task-card">
+                <div className="ss-task-card-head">
+                  <div className="ss-task-title-row">
+                    <span className={`ss-priority-badge is-${task.priority}`}>
                       {task.priority}
                     </span>
-                    <strong style={{ fontSize: '14px', color: '#1a2920' }}>{task.title}</strong>
+                    <strong className="ss-task-title">{task.title}</strong>
                   </div>
 
-                  <span className={`ss-status-badge ss-status-${task.status}`} style={{
-                    fontSize: '11px', textTransform: 'capitalize', fontWeight: 600,
-                    color: task.status === 'completed' ? '#2e6f40' : task.status === 'in_progress' ? '#1f4e79' : '#b25e00',
-                  }}>
-                    ● {task.status.replace('_', ' ')}
+                  <span className={`ss-status-badge ss-status-${task.status}`}>
+                    <span className="ss-status-dot" aria-hidden="true" />
+                    {task.status.replace('_', ' ')}
                   </span>
                 </div>
 
                 {task.description && (
-                  <p style={{ margin: 0, fontSize: '12px', color: '#566055' }}>{task.description}</p>
+                  <p className="ss-task-desc">{task.description}</p>
                 )}
 
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px', fontSize: '11px', color: '#798076', borderTop: '1px solid #f0f0e8', paddingTop: '10px' }}>
+                <div className="ss-task-meta">
                   {task.assigned_to && (
-                    <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      <User size={12} /> {task.assigned_to}
-                    </span>
+                    <span><User size={13} /> {task.assigned_to}</span>
                   )}
                   {task.due_date && (
-                    <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      <Calendar size={12} /> Due: {task.due_date}
-                    </span>
+                    <span><Calendar size={13} /> Due: {task.due_date}</span>
                   )}
                   {roomObj && (
-                    <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      Zone: <strong>{roomObj.name}</strong>
-                    </span>
+                    <span>Zone: <strong>{roomObj.name}</strong></span>
                   )}
                 </div>
 
                 {task.verified_savings_kwh != null && (
-                  <div style={{
-                    background: '#f1f8ea',
-                    border: '1px solid #c8e6b8',
-                    padding: '8px 12px',
-                    borderRadius: '6px',
-                    fontSize: '12px',
-                    color: '#284e1b',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                  }}>
+                  <div className="ss-task-verified-box">
                     <span>Verified Savings Logged:</span>
                     <strong>{task.verified_savings_kwh} units saved (₹{task.verified_savings_inr?.toLocaleString('en-IN')})</strong>
                   </div>
                 )}
 
                 {canManage && (
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', paddingTop: '4px' }}>
-                    {task.status !== 'completed' && (
+                  <div className="ss-task-actions">
+                    {task.status !== 'completed' && task.status !== 'cancelled' && (
                       <button
+                        type="button"
                         className="ss-btn-subtle"
-                        style={{ fontSize: '11px', padding: '4px 10px' }}
+                        disabled={busy}
                         onClick={() => {
                           setModalError('');
                           setVerifyModal(task);
@@ -323,55 +360,121 @@ export default function TaskManager({ tasks, setTasks, rooms, organization, onRe
                           });
                         }}
                       >
-                        <Check size={12} /> Verify Meter Savings
+                        <Check size={13} /> Verify Meter Savings
                       </button>
                     )}
                     {task.status === 'open' && (
                       <button
+                        type="button"
                         className="ss-btn-subtle"
-                        style={{ fontSize: '11px', padding: '4px 10px' }}
+                        disabled={busy}
                         onClick={() => handleStatusChange(task, 'in_progress')}
                       >
                         Start Task
                       </button>
                     )}
+                    {task.status === 'in_progress' && (
+                      <button
+                        type="button"
+                        className="ss-btn-subtle"
+                        disabled={busy}
+                        onClick={() => handleStatusChange(task, 'open')}
+                      >
+                        Pause
+                      </button>
+                    )}
+                    {(task.status === 'completed' || task.status === 'cancelled') && (
+                      <button
+                        type="button"
+                        className="ss-btn-subtle"
+                        disabled={busy}
+                        onClick={() => handleStatusChange(task, 'open')}
+                      >
+                        <RotateCcw size={12} /> Reopen
+                      </button>
+                    )}
+                    {task.status !== 'completed' && task.status !== 'cancelled' && (
+                      <button
+                        type="button"
+                        className="ss-btn-subtle"
+                        disabled={busy}
+                        onClick={() => handleStatusChange(task, 'cancelled')}
+                      >
+                        Cancel
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="ss-btn-subtle"
-                      style={{ fontSize: '11px', padding: '4px 10px', color: '#943216' }}
-                      onClick={() => handleDelete(task)}
-                      aria-label={`Delete ${task.title}`}
+                      disabled={busy}
+                      onClick={() => openEditModal(task)}
+                      aria-label={`Edit ${task.title}`}
                     >
-                      <Trash2 size={12} /> Delete
+                      <Edit3 size={12} /> Edit
                     </button>
+                    {canDelete && (
+                      confirmingDelete ? (
+                        <div className="ss-inline-confirm">
+                          <button
+                            type="button"
+                            className="ss-inline-confirm-danger"
+                            disabled={busy}
+                            onClick={() => handleDelete(task)}
+                          >
+                            Confirm delete
+                          </button>
+                          <button
+                            type="button"
+                            className="ss-inline-confirm-cancel"
+                            disabled={busy}
+                            onClick={() => setConfirmDeleteId(null)}
+                          >
+                            Keep
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="ss-btn-subtle is-danger"
+                          disabled={busy}
+                          onClick={() => setConfirmDeleteId(task.id)}
+                          aria-label={`Delete ${task.title}`}
+                        >
+                          <Trash2 size={12} /> Delete
+                        </button>
+                      )
+                    )}
                   </div>
                 )}
-              </div>
+              </article>
             );
           })}
         </div>
       )}
 
-      {/* Create Task Modal */}
-      {createModal && (
-        <div className="ss-modal-backdrop" onClick={() => !busy && setCreateModal(false)}>
-          <div className="ss-modal" role="dialog" aria-modal="true" aria-label="Create Saving Task" onClick={(e) => e.stopPropagation()}>
+      {taskModal && (
+        <div className="ss-modal-backdrop" onClick={closeTaskModal}>
+          <div className="ss-modal" role="dialog" aria-modal="true" aria-labelledby="ss-task-modal-title" onClick={(e) => e.stopPropagation()}>
             <div className="ss-modal-head">
-              <h3>Create Saving Task</h3>
-              <button className="ss-modal-close" onClick={() => setCreateModal(false)}>✕</button>
+              <h3 id="ss-task-modal-title">{editingTask ? 'Edit Saving Task' : 'Create Saving Task'}</h3>
+              <button type="button" className="ss-modal-close" onClick={closeTaskModal} aria-label="Close saving task form">
+                <X size={16} />
+              </button>
             </div>
-            <form onSubmit={handleCreate}>
+            <form onSubmit={handleSaveTask}>
               {modalError && (
-                <div role="alert" style={{ padding: '9px 12px', marginBottom: '12px', borderRadius: '6px', background: '#fff1ef', border: '1px solid #f0b8b0', color: '#8f291c', fontSize: '12px' }}>
+                <div className="ss-feedback-banner is-error" role="alert">
                   {modalError}
                 </div>
               )}
-              <div style={{ display: 'grid', gap: '12px' }}>
+              <div className="ss-modal-stack">
                 <label className="ss-form-label">
                   <span>Task Title *</span>
                   <input
                     type="text"
                     required
+                    minLength="2"
+                    maxLength="180"
                     placeholder="e.g. Put automatic timer on AC"
                     value={draft.title}
                     onChange={(e) => setDraft({ ...draft, title: e.target.value })}
@@ -381,16 +484,18 @@ export default function TaskManager({ tasks, setTasks, rooms, organization, onRe
                   <span>Notes / Details</span>
                   <textarea
                     rows={2}
-                    placeholder="Describe what needs to be changed or fixed..."
+                    maxLength="1000"
+                    placeholder="Describe what needs to be changed or fixed…"
                     value={draft.description}
                     onChange={(e) => setDraft({ ...draft, description: e.target.value })}
                   />
                 </label>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div className="ss-modal-grid-2">
                   <label className="ss-form-label">
                     <span>Assigned To</span>
                     <input
                       type="text"
+                      maxLength="120"
                       placeholder="Person's name"
                       value={draft.assigned_to}
                       onChange={(e) => setDraft({ ...draft, assigned_to: e.target.value })}
@@ -409,7 +514,7 @@ export default function TaskManager({ tasks, setTasks, rooms, organization, onRe
                     </select>
                   </label>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div className="ss-modal-grid-2">
                   <label className="ss-form-label">
                     <span>Due Date</span>
                     <input
@@ -432,10 +537,10 @@ export default function TaskManager({ tasks, setTasks, rooms, organization, onRe
                   </label>
                 </div>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '20px' }}>
-                <button type="button" className="ss-btn-subtle" onClick={() => setCreateModal(false)}>Cancel</button>
+              <div className="ss-modal-actions-end ss-modal-actions-spaced">
+                <button type="button" className="ss-btn-subtle" onClick={closeTaskModal} disabled={busy}>Cancel</button>
                 <button type="submit" className="ss-btn-primary" disabled={busy}>
-                  {busy ? 'Saving…' : 'Create Task'}
+                  {busy ? 'Saving…' : editingTask ? 'Save Changes' : 'Create Task'}
                 </button>
               </div>
             </form>
@@ -443,30 +548,31 @@ export default function TaskManager({ tasks, setTasks, rooms, organization, onRe
         </div>
       )}
 
-      {/* Record Verification Modal */}
       {verifyModal && (
         <div className="ss-modal-backdrop" onClick={() => !busy && setVerifyModal(null)}>
-          <div className="ss-modal" role="dialog" aria-modal="true" aria-label="Verify Real Meter Savings" onClick={(e) => e.stopPropagation()}>
+          <div className="ss-modal" role="dialog" aria-modal="true" aria-labelledby="ss-verify-task-title" onClick={(e) => e.stopPropagation()}>
             <div className="ss-modal-head">
-              <h3>Verify Real Meter Savings</h3>
-              <button className="ss-modal-close" onClick={() => setVerifyModal(null)}>✕</button>
+              <h3 id="ss-verify-task-title">Verify Real Meter Savings</h3>
+              <button type="button" className="ss-modal-close" onClick={() => !busy && setVerifyModal(null)} aria-label="Close meter savings verification">
+                <X size={16} />
+              </button>
             </div>
             <form onSubmit={handleSaveVerification}>
               {modalError && (
-                <div role="alert" style={{ padding: '9px 12px', marginBottom: '12px', borderRadius: '6px', background: '#fff1ef', border: '1px solid #f0b8b0', color: '#8f291c', fontSize: '12px' }}>
+                <div className="ss-feedback-banner is-error" role="alert">
                   {modalError}
                 </div>
               )}
-              <p style={{ fontSize: '13px', color: '#566055', marginBottom: '14px' }}>
+              <p className="ss-modal-intro">
                 Enter the meter reading before and after your fix to calculate the exact electricity units and money saved.
               </p>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '16px' }}>
+              <div className="ss-modal-grid-2 ss-modal-grid-spaced">
                 <label className="ss-form-label">
-                  <span>Reading Before Fix (units / kWh)</span>
+                  <span>Before Reading (kWh)</span>
                   <input
                     type="number"
                     min="0"
-                    step="0.1"
+                    step="any"
                     required
                     placeholder="e.g. 500.0"
                     value={verifyReadings.before_kwh}
@@ -474,11 +580,11 @@ export default function TaskManager({ tasks, setTasks, rooms, organization, onRe
                   />
                 </label>
                 <label className="ss-form-label">
-                  <span>Reading After Fix (units / kWh)</span>
+                  <span>After Reading (kWh)</span>
                   <input
                     type="number"
                     min="0"
-                    step="0.1"
+                    step="any"
                     required
                     placeholder="e.g. 350.0"
                     value={verifyReadings.after_kwh}
@@ -488,24 +594,15 @@ export default function TaskManager({ tasks, setTasks, rooms, organization, onRe
               </div>
 
               {preview && (
-                <div style={{
-                  background: '#f2f9ed',
-                  border: '1px solid #b7dfa4',
-                  borderRadius: '6px',
-                  padding: '12px',
-                  marginBottom: '16px',
-                  fontSize: '13px',
-                }}>
-                  <span style={{ color: '#274b1e' }}>Calculated Proven Savings:</span>
-                  <strong style={{ display: 'block', fontSize: '16px', color: '#1b3b12', marginTop: '2px' }}>
-                    {preview.kwh} kWh &nbsp;·&nbsp; ₹{preview.inr}
-                  </strong>
-                  <small style={{ color: '#5b7852', fontSize: '11px' }}>Computed at current effective tariff of ₹{tariff}/kWh</small>
+                <div className="ss-verify-preview">
+                  <span>Calculated Proven Savings:</span>
+                  <strong>{preview.kwh} kWh &nbsp;·&nbsp; ₹{preview.inr}</strong>
+                  <small>Computed at current effective tariff of ₹{tariff}/kWh</small>
                 </div>
               )}
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-                <button type="button" className="ss-btn-subtle" onClick={() => setVerifyModal(null)}>Cancel</button>
+              <div className="ss-modal-actions-end">
+                <button type="button" className="ss-btn-subtle" onClick={() => !busy && setVerifyModal(null)} disabled={busy}>Cancel</button>
                 <button type="submit" className="ss-btn-primary" disabled={busy}>
                   {busy ? 'Saving…' : 'Log Proven Savings & Complete'}
                 </button>

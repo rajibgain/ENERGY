@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import EnergyWorkspace from './components/EnergyWorkspace';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Zap } from 'lucide-react';
 import AuthScreen from './components/AuthScreen';
 import {
   addAppliance as addApplianceRequest, addSchedule as addScheduleRequest,
@@ -13,10 +13,12 @@ import {
   fetchApplianceTemplates, fetchMeterSummary, fetchTasks, fetchBillTrends, fetchBillForecast,
 } from './services/api';
 import {
-  calculateDemoDashboard, DEMO_BILLS, DEMO_ROOMS, DEMO_SESSION, DEMO_SITES,
-  DEMO_APPLIANCE_TEMPLATES, DEMO_TASKS, DEMO_METER_SUMMARY, DEMO_BILL_TRENDS, DEMO_FORECAST,
+  buildDemoBillAnalytics, calculateDemoDashboard, DEMO_BILLS, DEMO_ROOMS, DEMO_SESSION,
+  DEMO_SITES, DEMO_APPLIANCE_TEMPLATES, DEMO_TASKS, DEMO_METER_SUMMARY, DEMO_BILL_TRENDS, DEMO_FORECAST,
 } from './data/demoWorkspace';
-import { resolveEffectiveTariffRate } from './utils/energyModel';
+import { canonicalScheduleDay, resolveEffectiveTariffRate, validateScheduleEntry } from './utils/energyModel';
+
+const EnergyWorkspace = lazy(() => import('./components/EnergyWorkspace'));
 
 const EMPTY_DASHBOARD = {
   total_rooms_analyzed: 0,
@@ -60,7 +62,13 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [lastUpdated, setLastUpdated] = useState(null);
   const [dataError, setDataError] = useState('');
+  const [demoResetKey, setDemoResetKey] = useState(0);
   const demoSelected = useRef(false);
+  const demoSeq = useRef(10000);
+  const nextDemoId = (prefix = '') => {
+    demoSeq.current += 1;
+    return prefix ? `${prefix}-${demoSeq.current}` : demoSeq.current;
+  };
 
   const loadDemoData = useCallback((activeOrganization = DEMO_SESSION.organization) => {
     setDashboard(calculateDemoDashboard(DEMO_ROOMS, activeOrganization));
@@ -70,11 +78,13 @@ export default function App() {
     setApplianceTemplates(DEMO_APPLIANCE_TEMPLATES);
     setMeterSummary(DEMO_METER_SUMMARY);
     setTasks(DEMO_TASKS);
-    setBillTrends(DEMO_BILL_TRENDS);
-    setForecast(DEMO_FORECAST);
+    const analytics = buildDemoBillAnalytics(DEMO_BILLS, activeOrganization);
+    setBillTrends(analytics.billTrends || DEMO_BILL_TRENDS);
+    setForecast(analytics.forecast || DEMO_FORECAST);
     setIsOnline(false);
     setDataError('');
     setLastUpdated(new Date());
+    setDemoResetKey((value) => value + 1);
   }, []);
 
   const startDemo = () => {
@@ -164,6 +174,9 @@ export default function App() {
       updated.effective_tariff_rate = resolveEffectiveTariffRate(updated);
       setSession((current) => current ? { ...current, organization: updated } : current);
       setDashboard(calculateDemoDashboard(rooms, updated));
+      const analytics = buildDemoBillAnalytics(billRecords, updated);
+      setBillTrends(analytics.billTrends);
+      setForecast(analytics.forecast);
       return updated;
     }
     const updated = await saveOrganization({
@@ -184,22 +197,34 @@ export default function App() {
     setSession((current) => current ? { ...current, organization: updated } : current);
   };
 
+  const handleSetBillRecords = useCallback((updater) => {
+    setBillRecords((current) => {
+      const next = typeof updater === 'function' ? updater(current) : updater;
+      if (isDemo && session?.organization) {
+        const analytics = buildDemoBillAnalytics(next, session.organization);
+        setBillTrends(analytics.billTrends);
+        setForecast(analytics.forecast);
+      }
+      return next;
+    });
+  }, [isDemo, session]);
+
   const handleCreateSite = async (payload) => {
     const site = isDemo
-      ? { ...payload, id: Date.now(), has_schematic: false, schematic_filename: null }
+      ? { ...payload, id: nextDemoId(), has_schematic: false, schematic_filename: null }
       : await createSiteRequest(payload);
     setSites((current) => [...current, site].sort((a, b) => a.name.localeCompare(b.name)));
     return site;
   };
 
   const handleCreateRoom = async (payload) => {
-    const roomId = Date.now();
+    const roomId = nextDemoId();
     const room = isDemo
       ? {
         ...payload,
         id: roomId,
         site_id: Number(payload.site_id),
-        appliances: payload.appliances.map((appliance, index) => ({ ...appliance, id: `${roomId}-${index}`, room_id: roomId })),
+        appliances: payload.appliances.map((appliance) => ({ ...appliance, id: nextDemoId('demo-app'), room_id: roomId })),
         schedules: [],
       }
       : await createRoomRequest(payload);
@@ -227,7 +252,7 @@ export default function App() {
 
   const handleAddAppliance = async (roomId, payload) => {
     const created = isDemo
-      ? { ...payload, id: `demo-app-${Date.now()}`, room_id: roomId }
+      ? { ...payload, id: nextDemoId('demo-app'), room_id: roomId }
       : await addApplianceRequest(roomId, payload);
     const nextRooms = rooms.map((room) => room.id === roomId ? { ...room, appliances: [...(room.appliances || []), created] } : room);
     setRooms(nextRooms);
@@ -243,8 +268,15 @@ export default function App() {
   };
 
   const handleAddSchedule = async (roomId, payload) => {
+    if (isDemo) {
+      const targetRoom = rooms.find((room) => room.id === roomId);
+      const validationError = validateScheduleEntry(payload, targetRoom?.schedules || []);
+      if (validationError) {
+        throw new Error(validationError);
+      }
+    }
     const created = isDemo
-      ? { ...payload, id: `demo-sch-${Date.now()}`, room_id: roomId }
+      ? { ...payload, day_of_week: canonicalScheduleDay(payload.day_of_week), id: nextDemoId('demo-sch'), room_id: roomId }
       : await addScheduleRequest(roomId, payload);
     const nextRooms = rooms.map((room) => {
       if (room.id !== roomId) return room;
@@ -312,54 +344,77 @@ export default function App() {
       setRooms([]);
       setSites([]);
       setBillRecords([]);
+      setApplianceTemplates([]);
+      setMeterSummary(null);
+      setTasks([]);
+      setBillTrends([]);
+      setForecast(null);
+      setDataError('');
       setIsOnline(false);
       setLastUpdated(null);
     }
   };
 
-  if (checkingSession && !session) return <div className="ss-auth-loading"><span className="ss-brand-mark">✳</span><span>Opening your workspace…</span><button className="ss-auth-loading-demo" onClick={startDemo}>Try sample demo <span aria-hidden="true">→</span></button></div>;
+  const loadingFallback = (
+    <div className="ss-auth-loading">
+      <span className="ss-brand-mark"><Zap size={16} strokeWidth={2.2} /></span>
+      <span>Opening your workspace…</span>
+      {!session && (
+        <button className="ss-auth-loading-demo" onClick={startDemo}>
+          Try sample demo <span aria-hidden="true">→</span>
+        </button>
+      )}
+    </div>
+  );
+
+  if (checkingSession && !session) return loadingFallback;
   const queryParams = new URLSearchParams(window.location.search);
   const fragmentParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
   const hasAuthFlowLink = queryParams.has('invite') || queryParams.has('reset') || queryParams.has('token') || fragmentParams.has('invite') || fragmentParams.has('reset');
-  if (!session || hasAuthFlowLink) return <AuthScreen onAuthenticated={(value) => { demoSelected.current = false; setSession(value); }} onDemo={startDemo} />;
+  if (!session || (hasAuthFlowLink && !session.isDemo)) {
+    return <AuthScreen onAuthenticated={(value) => { demoSelected.current = false; setSession(value); }} onDemo={startDemo} />;
+  }
 
   return (
-    <EnergyWorkspace
-      dashboard={dashboard}
-      rooms={rooms}
-      billRecords={billRecords}
-      setBillRecords={setBillRecords}
-      applianceTemplates={applianceTemplates}
-      meterSummary={meterSummary}
-      tasks={tasks}
-      setTasks={setTasks}
-      billTrends={billTrends}
-      forecast={forecast}
-      isOnline={isOnline}
-      isDemo={isDemo}
-      isNewSignup={Boolean(session?.isNewSignup)}
-      refreshing={refreshing}
-      lastUpdated={lastUpdated}
-      dataError={dataError}
-      onRefresh={isDemo ? () => loadDemoData(session.organization) : loadData}
-      organization={organization}
-      onOrganizationChange={handleOrganizationChange}
-      sites={sites}
-      onCreateRoom={handleCreateRoom}
-      onUpdateRoom={handleUpdateRoom}
-      onDeleteRoom={handleDeleteRoom}
-      onAddAppliance={handleAddAppliance}
-      onDeleteAppliance={handleDeleteAppliance}
-      onAddSchedule={handleAddSchedule}
-      onDeleteSchedule={handleDeleteSchedule}
-      onCreateSite={handleCreateSite}
-      onUpdateSite={handleUpdateSite}
-      onUploadSchematic={handleUploadSchematic}
-      onClearSchematic={handleClearSchematic}
-      onMoveRoom={handleMoveRoom}
-      user={session.user}
-      role={role}
-      onLogout={handleLogout}
-    />
+    <Suspense fallback={loadingFallback}>
+      <EnergyWorkspace
+        dashboard={dashboard}
+        rooms={rooms}
+        billRecords={billRecords}
+        setBillRecords={handleSetBillRecords}
+        applianceTemplates={applianceTemplates}
+        meterSummary={meterSummary}
+        tasks={tasks}
+        setTasks={setTasks}
+        billTrends={billTrends}
+        forecast={forecast}
+        isOnline={isOnline}
+        isDemo={isDemo}
+        demoResetKey={demoResetKey}
+        isNewSignup={Boolean(session?.isNewSignup)}
+        refreshing={refreshing}
+        lastUpdated={lastUpdated}
+        dataError={dataError}
+        onRefresh={isDemo ? () => loadDemoData(session.organization) : loadData}
+        organization={organization}
+        onOrganizationChange={handleOrganizationChange}
+        sites={sites}
+        onCreateRoom={handleCreateRoom}
+        onUpdateRoom={handleUpdateRoom}
+        onDeleteRoom={handleDeleteRoom}
+        onAddAppliance={handleAddAppliance}
+        onDeleteAppliance={handleDeleteAppliance}
+        onAddSchedule={handleAddSchedule}
+        onDeleteSchedule={handleDeleteSchedule}
+        onCreateSite={handleCreateSite}
+        onUpdateSite={handleUpdateSite}
+        onUploadSchematic={handleUploadSchematic}
+        onClearSchematic={handleClearSchematic}
+        onMoveRoom={handleMoveRoom}
+        user={session.user}
+        role={role}
+        onLogout={handleLogout}
+      />
+    </Suspense>
   );
 }

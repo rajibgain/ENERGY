@@ -1,4 +1,8 @@
-import { calculateWorkspaceDashboard } from '../utils/energyModel';
+import {
+  calculateWorkspaceDashboard,
+  resolveEffectiveTariffRate,
+  slabCoversHour,
+} from '../utils/energyModel.js';
 
 const localDate = (offsetDays = 0) => {
   const value = new Date();
@@ -7,6 +11,13 @@ const localDate = (offsetDays = 0) => {
   const month = String(value.getMonth() + 1).padStart(2, '0');
   const day = String(value.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+};
+
+const localMonth = (offsetMonths = 0) => {
+  const value = new Date();
+  value.setDate(1);
+  value.setMonth(value.getMonth() + offsetMonths);
+  return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}`;
 };
 
 export const DEMO_SESSION = {
@@ -57,6 +68,8 @@ export const DEMO_ROOMS = [
     name: 'Engineering Labs',
     site_id: 9501,
     block: 'Innovation Block · North Campus',
+    zone_type: 'lab',
+    area_sqm: 420,
     appliances: [
       { id: 9011, name: 'Split AC units · 6', power_watts: 24000 },
       { id: 9012, name: 'Workstation cluster · 32', power_watts: 18400 },
@@ -69,6 +82,8 @@ export const DEMO_ROOMS = [
     name: 'Library & Learning Commons',
     site_id: 9501,
     block: 'Knowledge Block · North Campus',
+    zone_type: 'office',
+    area_sqm: 680,
     appliances: [
       { id: 9021, name: 'Central air conditioning', power_watts: 18500 },
       { id: 9022, name: 'Lighting circuits', power_watts: 7200 },
@@ -81,6 +96,8 @@ export const DEMO_ROOMS = [
     name: 'Central HVAC Plant',
     site_id: 9501,
     block: 'Utilities Yard · North Campus',
+    zone_type: 'utility',
+    area_sqm: 260,
     appliances: [
       { id: 9031, name: 'Chiller plant', power_watts: 54000 },
       { id: 9032, name: 'Primary water pumps', power_watts: 18000 },
@@ -93,6 +110,8 @@ export const DEMO_ROOMS = [
     name: 'Administration Building',
     site_id: 9501,
     block: 'Civic Block · North Campus',
+    zone_type: 'office',
+    area_sqm: 310,
     appliances: [
       { id: 9041, name: 'Office air conditioning', power_watts: 11500 },
       { id: 9042, name: 'Desktop computers', power_watts: 5800 },
@@ -105,6 +124,8 @@ export const DEMO_ROOMS = [
     name: 'Auditorium',
     site_id: 9501,
     block: 'Arts & Events Block · North Campus',
+    zone_type: 'auditorium',
+    area_sqm: 520,
     appliances: [
       { id: 9051, name: 'Stage and house lighting', power_watts: 9200 },
       { id: 9052, name: 'Air conditioning', power_watts: 24800 },
@@ -120,6 +141,8 @@ export const DEMO_ROOMS = [
     name: 'Dining Hall',
     site_id: 9501,
     block: 'Commons Block · North Campus',
+    zone_type: 'hospitality',
+    area_sqm: 340,
     appliances: [
       { id: 9061, name: 'Kitchen equipment', power_watts: 10000 },
       { id: 9062, name: 'Dining area cooling', power_watts: 7500 },
@@ -132,6 +155,8 @@ export const DEMO_ROOMS = [
     name: 'Digital Research Centre',
     site_id: 9502,
     block: 'Digital Block · City Innovation Centre',
+    zone_type: 'lab',
+    area_sqm: 240,
     appliances: [
       { id: 9071, name: 'Server racks', power_watts: 11000 },
       { id: 9072, name: 'Cooling and ventilation', power_watts: 8000 },
@@ -222,35 +247,107 @@ export const DEMO_TASKS = [
 
 export const DEMO_METER_SUMMARY = {
   monthly_data: [
-    { period: '2026-08', modeled_kwh: 24800, measured_kwh: 26150, difference_kwh: -1350, difference_pct: -5.4 },
-    { period: '2026-09', modeled_kwh: 24800, measured_kwh: 25400, difference_kwh: -600, difference_pct: -2.4 },
-    { period: '2026-10', modeled_kwh: 24800, measured_kwh: 23900, difference_kwh: 900, difference_pct: 3.6 },
+    { period: localMonth(-2), modeled_kwh: 24800, measured_kwh: 26150, difference_kwh: -1350, difference_pct: -5.4 },
+    { period: localMonth(-1), modeled_kwh: 24800, measured_kwh: 25400, difference_kwh: -600, difference_pct: -2.4 },
+    { period: localMonth(0), modeled_kwh: 24800, measured_kwh: 23900, difference_kwh: 900, difference_pct: 3.6 },
   ],
   total_modeled_kwh: 74400,
   total_measured_kwh: 75450,
   net_gap_kwh: -1050,
 };
 
-export const DEMO_BILL_TRENDS = [
-  { month: '2026-07', total_amount: 142000, bill_count: 2, avg_amount: 71000, rolling_avg: null, is_anomaly: false },
-  { month: '2026-08', total_amount: 148500, bill_count: 2, avg_amount: 74250, rolling_avg: null, is_anomaly: false },
-  { month: '2026-09', total_amount: 145000, bill_count: 2, avg_amount: 72500, rolling_avg: null, is_anomaly: false },
-  { month: '2026-10', total_amount: 198000, bill_count: 2, avg_amount: 99000, rolling_avg: 145166.7, is_anomaly: true },
+const DEMO_HISTORY_BASELINE = [
+  { month: localMonth(-3), total_amount: 142000, bill_count: 2 },
+  { month: localMonth(-2), total_amount: 148500, bill_count: 2 },
+  { month: localMonth(-1), total_amount: 145000, bill_count: 2 },
 ];
 
-export const DEMO_FORECAST = {
-  historical_months: [
-    { month: '2026-07', amount: 142000 },
-    { month: '2026-08', amount: 148500 },
-    { month: '2026-09', amount: 145000 },
-    { month: '2026-10', amount: 198000 },
-  ],
-  predicted_month: '2026-11',
-  predicted_amount: 184500,
-  predicted_kwh: 21705,
-  confidence_r2: 0.81,
-  trend: 'increasing',
+const monthToIndex = (ym) => {
+  const [y, m] = String(ym || '').split('-').map(Number);
+  return Number.isFinite(y) && Number.isFinite(m) ? y * 12 + (m - 1) : 0;
 };
+
+const nextMonthLabel = (ym) => {
+  const [y, m] = String(ym || '').split('-').map(Number);
+  if (!Number.isFinite(y) || !Number.isFinite(m)) return localMonth(1);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+};
+
+export function buildDemoBillAnalytics(bills = [], organization = {}) {
+  const buckets = new Map();
+  for (const seed of DEMO_HISTORY_BASELINE) {
+    buckets.set(seed.month, { total_amount: seed.total_amount, bill_count: seed.bill_count });
+  }
+  for (const bill of bills) {
+    if (!bill || bill.status === 'void' || !bill.dueDate) continue;
+    const month = String(bill.dueDate).slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(month)) continue;
+    const entry = buckets.get(month) || { total_amount: 0, bill_count: 0 };
+    entry.total_amount += Number(bill.amount || 0);
+    entry.bill_count += 1;
+    buckets.set(month, entry);
+  }
+
+  const ordered = [...buckets.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([month, stats]) => ({
+      month,
+      total_amount: Number(stats.total_amount.toFixed(2)),
+      bill_count: stats.bill_count,
+      avg_amount: Number((stats.total_amount / Math.max(1, stats.bill_count)).toFixed(2)),
+    }));
+
+  const billTrends = ordered.map((row, idx) => {
+    if (idx < 3) {
+      return { ...row, rolling_avg: null, is_anomaly: false };
+    }
+    const prevThree = ordered.slice(idx - 3, idx);
+    const rolling = prevThree.reduce((sum, item) => sum + item.total_amount, 0) / 3;
+    return {
+      ...row,
+      rolling_avg: Number(rolling.toFixed(2)),
+      is_anomaly: rolling > 0 && row.total_amount > rolling * 1.20,
+    };
+  });
+
+  const historical_months = ordered.map(({ month, total_amount }) => ({ month, amount: total_amount }));
+  const n = historical_months.length;
+  const xs = historical_months.map((row) => monthToIndex(row.month));
+  const x0 = xs[0] || 0;
+  const normXs = xs.map((x) => x - x0);
+  const ys = historical_months.map((row) => row.amount);
+  const xMean = normXs.reduce((a, b) => a + b, 0) / Math.max(1, n);
+  const yMean = ys.reduce((a, b) => a + b, 0) / Math.max(1, n);
+  const denom = normXs.reduce((sum, x) => sum + (x - xMean) ** 2, 0);
+  const slope = denom ? normXs.reduce((sum, x, idx) => sum + (x - xMean) * (ys[idx] - yMean), 0) / denom : 0;
+  const intercept = yMean - slope * xMean;
+  const lastMonth = historical_months[n - 1]?.month || localMonth(0);
+  const predicted_month = nextMonthLabel(lastMonth);
+  const nextX = monthToIndex(predicted_month) - x0;
+  const predicted_amount = Math.max(0, slope * nextX + intercept);
+  const tariff = Math.max(1, resolveEffectiveTariffRate(organization) || 8.5);
+  const predicted_kwh = predicted_amount / tariff;
+  const ssTot = ys.reduce((sum, y) => sum + (y - yMean) ** 2, 0);
+  const ssRes = ys.reduce((sum, y, idx) => sum + (y - (slope * normXs[idx] + intercept)) ** 2, 0);
+  const confidence_r2 = ssTot > 0 ? Math.max(0, Math.min(1, 1 - ssRes / ssTot)) : 0.72;
+  const trend = slope > 500 ? 'increasing' : slope < -500 ? 'decreasing' : 'stable';
+
+  return {
+    billTrends,
+    forecast: {
+      historical_months,
+      predicted_month,
+      predicted_amount: Number(predicted_amount.toFixed(2)),
+      predicted_kwh: Number(predicted_kwh.toFixed(2)),
+      confidence_r2: Number(confidence_r2.toFixed(3)),
+      trend,
+    },
+  };
+}
+
+const INITIAL_BILL_ANALYTICS = buildDemoBillAnalytics(DEMO_BILLS, DEMO_SESSION.organization);
+export const DEMO_BILL_TRENDS = INITIAL_BILL_ANALYTICS.billTrends;
+export const DEMO_FORECAST = INITIAL_BILL_ANALYTICS.forecast;
 
 export function calculateDemoDashboard(rooms, organization) {
   return calculateWorkspaceDashboard(rooms, organization);
@@ -302,7 +399,89 @@ export const DEMO_TARIFF_SLABS = [
   { id: 4, organization_id: 9001, slab_name: 'Late Night Shoulder', start_hour: 22, end_hour: 23, rate_per_kwh: 6.8, is_peak: false },
 ];
 
-export function buildDemoSmartGridState(meter = DEMO_SMART_METERS[0], horizonHours = 24) {
+const formatHourSpan = (startHour, endHour) =>
+  `${String(startHour).padStart(2, '0')}:00–${String(endHour).padStart(2, '0')}:59`;
+
+export function computeDemoTariffProjection(
+  meter = DEMO_SMART_METERS[0],
+  actualSeries = [],
+  forecastSeries = [],
+  slabs = DEMO_TARIFF_SLABS,
+) {
+  const activeSlabs = Array.isArray(slabs) && slabs.length ? slabs : DEMO_TARIFF_SLABS;
+  const recentActual24h = actualSeries.slice(-24);
+  const nextForecast24h = forecastSeries.slice(0, 24);
+
+  const slabBreakdown = activeSlabs.map((slab) => {
+    const fPts = nextForecast24h.filter((point) => {
+      const hour = new Date(point.target_timestamp).getHours();
+      return slabCoversHour(slab, hour);
+    });
+    const aPts = recentActual24h.filter((point) => {
+      const hour = new Date(point.recorded_at).getHours();
+      return slabCoversHour(slab, hour);
+    });
+    const fKwh = fPts.reduce((acc, point) => acc + Number(point.predicted_kw || 0), 0);
+    const aKwh = aPts.reduce((acc, point) => acc + Number(point.kwh_energy ?? point.active_power_kw ?? 0), 0);
+    const rate = Number(slab.rate_per_kwh || 8.5);
+    return {
+      slab_name: slab.slab_name,
+      hours_range: formatHourSpan(slab.start_hour, slab.end_hour),
+      rate_per_kwh: rate,
+      is_peak: Boolean(slab.is_peak),
+      actual_kwh: Number(aKwh.toFixed(1)),
+      actual_cost: Number((aKwh * rate).toFixed(0)),
+      forecast_kwh: Number(fKwh.toFixed(1)),
+      forecast_cost: Number((fKwh * rate).toFixed(0)),
+    };
+  });
+
+  const dailyCost = slabBreakdown.reduce((sum, item) => sum + item.forecast_cost, 0);
+  const peakSlabs = slabBreakdown.filter((item) => item.is_peak);
+  const peakKwh = peakSlabs.reduce((sum, item) => sum + item.forecast_kwh, 0);
+  const allKwh = slabBreakdown.reduce((sum, item) => sum + item.forecast_kwh, 0) || 1;
+
+  const sortedByRateDesc = [...activeSlabs].sort((a, b) => Number(b.rate_per_kwh) - Number(a.rate_per_kwh));
+  const highestPeak = activeSlabs.find((s) => s.is_peak) || sortedByRateDesc[0];
+  const lowestOffPeak = [...activeSlabs].sort((a, b) => Number(a.rate_per_kwh) - Number(b.rate_per_kwh))[0];
+  const recommendations = [];
+
+  if (highestPeak && lowestOffPeak && highestPeak.rate_per_kwh > lowestOffPeak.rate_per_kwh && peakKwh > 0) {
+    const shiftKwh = Number((peakKwh * 0.25).toFixed(1));
+    const spread = Number(highestPeak.rate_per_kwh) - Number(lowestOffPeak.rate_per_kwh);
+    const dailySavings = Number((shiftKwh * spread).toFixed(0));
+    if (dailySavings > 0) {
+      recommendations.push({
+        title: `Shift 25% of ${highestPeak.slab_name} flexible loads`,
+        from_window: formatHourSpan(highestPeak.start_hour, highestPeak.end_hour),
+        to_window: formatHourSpan(lowestOffPeak.start_hour, lowestOffPeak.end_hour),
+        shiftable_kwh_per_day: shiftKwh,
+        estimated_daily_savings_inr: dailySavings,
+        estimated_monthly_savings_inr: dailySavings * 30,
+        rationale: `Moving ${shiftKwh} kWh/day (HVAC pre-cooling, batch lab runs, or EV/battery charging) from ₹${Number(highestPeak.rate_per_kwh).toFixed(2)}/kWh peak to ₹${Number(lowestOffPeak.rate_per_kwh).toFixed(2)}/kWh ${lowestOffPeak.slab_name} cuts demand charges by ₹${dailySavings}/day.`,
+      });
+    }
+  }
+
+  return {
+    meter_id: meter.id,
+    meter_code: meter.meter_code,
+    slabs: activeSlabs,
+    slab_breakdown: slabBreakdown,
+    projected_daily_cost_inr: Number(dailyCost.toFixed(0)),
+    projected_monthly_cost_inr: Number((dailyCost * 30).toFixed(0)),
+    peak_share_pct: Number(((peakKwh / allKwh) * 100).toFixed(1)),
+    recommendations,
+  };
+}
+
+export function buildDemoSmartGridState(
+  meter = DEMO_SMART_METERS[0],
+  horizonHours = 24,
+  options = {},
+) {
+  const { anomalyProfile = 'mixed', slabs = DEMO_TARIFF_SLABS } = options;
+  const activeSlabs = Array.isArray(slabs) && slabs.length ? slabs : DEMO_TARIFF_SLABS;
   const now = new Date();
   now.setMinutes(0, 0, 0);
   const cap = Number(meter?.rated_capacity_kw || 60);
@@ -315,17 +494,24 @@ export function buildDemoSmartGridState(meter = DEMO_SMART_METERS[0], horizonHou
     let kw = cap * occ * (1 + Math.max(0, temp - 25) * 0.02);
     let voltage = 230.4;
     let pf = 0.95;
-    if (i === 18) kw *= 1.72; // peak spike
-    if (i === 11 && (h <= 5 || h >= 23)) kw += cap * 0.35; // phantom load
-    if (i === 11 && !(h <= 5 || h >= 23)) kw += cap * 0.38;
-    if (i === 6) { voltage = 194.2; pf = 0.74; } // voltage sag
+
+    const injectSpike = (anomalyProfile === 'mixed' || anomalyProfile === 'hvac_surge' || anomalyProfile === 'peak_spike') && i === 18;
+    const injectPhantom = (anomalyProfile === 'mixed' || anomalyProfile === 'phantom_load') && i === 11;
+    const injectSag = (anomalyProfile === 'mixed' || anomalyProfile === 'voltage_sag') && i === 6;
+    const injectDrop = anomalyProfile === 'sensor_drop' && i === 9;
+
+    if (injectSpike) kw *= 1.72;
+    if (injectPhantom) kw += cap * 0.36;
+    if (injectSag) { voltage = 194.2; pf = 0.74; }
+    if (injectDrop) { kw = 0; }
+
     actualSeries.push({
-      id: 80000 + i,
+      id: 80000 + (47 - i),
       meter_id: meter.id,
       recorded_at: ts.toISOString(),
       active_power_kw: Number(kw.toFixed(2)),
       voltage_v: Number(voltage.toFixed(1)),
-      current_a: Number(((kw * 1000) / (voltage * pf)).toFixed(1)),
+      current_a: kw > 0 ? Number(((kw * 1000) / (voltage * pf)).toFixed(1)) : 0,
       power_factor: Number(pf.toFixed(3)),
       ambient_temp_c: Number(temp.toFixed(1)),
       kwh_energy: Number(kw.toFixed(2)),
@@ -337,6 +523,7 @@ export function buildDemoSmartGridState(meter = DEMO_SMART_METERS[0], horizonHou
   const forecastSeries = [];
   let totalKwh = 0;
   let totalCost = 0;
+  const fallbackRate = activeSlabs[0]?.rate_per_kwh || 8.5;
   for (let step = 1; step <= horizonHours; step++) {
     const ts = new Date(now.getTime() + step * 3600000);
     const h = ts.getHours();
@@ -344,8 +531,9 @@ export function buildDemoSmartGridState(meter = DEMO_SMART_METERS[0], horizonHou
     const temp = 27 + 5 * Math.sin(((h - 9) / 24) * 2 * Math.PI);
     const pred = Number((cap * occ * (1 + Math.max(0, temp - 25) * 0.02)).toFixed(2));
     const band = Number((2.8 * (1 + 0.12 * Math.min(step, 72) / 24)).toFixed(2));
-    const slab = DEMO_TARIFF_SLABS.find((s) => h >= s.start_hour && h <= s.end_hour) || DEMO_TARIFF_SLABS[1];
-    const cost = Number((pred * slab.rate_per_kwh).toFixed(2));
+    const slab = activeSlabs.find((s) => slabCoversHour(s, h)) || activeSlabs[1] || activeSlabs[0];
+    const rate = Number(slab?.rate_per_kwh ?? fallbackRate);
+    const cost = Number((pred * rate).toFixed(2));
     totalKwh += pred;
     totalCost += cost;
     forecastSeries.push({
@@ -354,7 +542,7 @@ export function buildDemoSmartGridState(meter = DEMO_SMART_METERS[0], horizonHou
       predicted_kw: pred,
       lower_bound_kw: Number(Math.max(0, pred - band).toFixed(2)),
       upper_bound_kw: Number((pred + band).toFixed(2)),
-      tariff_rate: slab.rate_per_kwh,
+      tariff_rate: rate,
       projected_cost: cost,
     });
   }
@@ -413,84 +601,88 @@ export function buildDemoSmartGridState(meter = DEMO_SMART_METERS[0], horizonHou
     },
   ];
 
-  const anomalies = [
-    {
+  const anomalies = [];
+  if (anomalyProfile === 'mixed' || anomalyProfile === 'voltage_sag') {
+    const pt = actualSeries[actualSeries.length - 7];
+    anomalies.push({
       id: 601,
       organization_id: 9001,
       meter_id: meter.id,
       meter_code: meter.meter_code,
       zone_name: meter.zone_name,
-      detected_at: actualSeries[actualSeries.length - 7].recorded_at,
+      detected_at: pt.recorded_at,
       anomaly_type: 'voltage_sag',
       severity: 'critical',
-      actual_kw: actualSeries[actualSeries.length - 7].active_power_kw,
-      expected_kw: actualSeries[actualSeries.length - 7].active_power_kw,
+      actual_kw: pt.active_power_kw,
+      expected_kw: pt.active_power_kw,
       residual_kw: 0.4,
       anomaly_score: 0.91,
       detection_method: 'hybrid',
       status: 'open',
       resolution_note: null,
-    },
-    {
+    });
+  }
+  if (anomalyProfile === 'mixed' || anomalyProfile === 'phantom_load') {
+    const pt = actualSeries[actualSeries.length - 12];
+    anomalies.push({
       id: 602,
       organization_id: 9001,
       meter_id: meter.id,
       meter_code: meter.meter_code,
       zone_name: meter.zone_name,
-      detected_at: actualSeries[actualSeries.length - 12].recorded_at,
+      detected_at: pt.recorded_at,
       anomaly_type: 'phantom_load',
       severity: 'high',
-      actual_kw: actualSeries[actualSeries.length - 12].active_power_kw,
+      actual_kw: pt.active_power_kw,
       expected_kw: Number((cap * 0.2).toFixed(2)),
-      residual_kw: Number((actualSeries[actualSeries.length - 12].active_power_kw - cap * 0.2).toFixed(2)),
+      residual_kw: Number((pt.active_power_kw - cap * 0.2).toFixed(2)),
       anomaly_score: 0.84,
       detection_method: 'residual_3sigma',
-      status: 'acknowledged',
-      resolution_note: 'Inspecting overnight HVAC damper relay.',
-    },
-    {
+      status: anomalyProfile === 'mixed' ? 'acknowledged' : 'open',
+      resolution_note: anomalyProfile === 'mixed' ? 'Inspecting overnight HVAC damper relay.' : null,
+    });
+  }
+  if (anomalyProfile === 'mixed' || anomalyProfile === 'hvac_surge' || anomalyProfile === 'peak_spike') {
+    const pt = actualSeries[actualSeries.length - 19];
+    anomalies.push({
       id: 603,
       organization_id: 9001,
       meter_id: meter.id,
       meter_code: meter.meter_code,
       zone_name: meter.zone_name,
-      detected_at: actualSeries[actualSeries.length - 19].recorded_at,
+      detected_at: pt.recorded_at,
       anomaly_type: 'peak_spike',
       severity: 'high',
-      actual_kw: actualSeries[actualSeries.length - 19].active_power_kw,
-      expected_kw: Number((actualSeries[actualSeries.length - 19].active_power_kw / 1.72).toFixed(2)),
-      residual_kw: Number((actualSeries[actualSeries.length - 19].active_power_kw * 0.42).toFixed(2)),
+      actual_kw: pt.active_power_kw,
+      expected_kw: Number((pt.active_power_kw / 1.72).toFixed(2)),
+      residual_kw: Number((pt.active_power_kw * 0.42).toFixed(2)),
       anomaly_score: 0.88,
       detection_method: 'hybrid',
       status: 'open',
       resolution_note: null,
-    },
-  ];
-
-  const slabBreakdown = DEMO_TARIFF_SLABS.map((s) => {
-    const fPts = forecastSeries.filter((p) => {
-      const h = new Date(p.target_timestamp).getHours();
-      return h >= s.start_hour && h <= s.end_hour;
-    }).slice(0, 24);
-    const fKwh = fPts.reduce((acc, p) => acc + p.predicted_kw, 0);
-    const fCost = fKwh * s.rate_per_kwh;
-    return {
-      slab_name: s.slab_name,
-      hours_range: `${String(s.start_hour).padStart(2, '0')}:00–${String(s.end_hour).padStart(2, '0')}:59`,
-      rate_per_kwh: s.rate_per_kwh,
-      is_peak: s.is_peak,
-      actual_kwh: Number((fKwh * 1.04).toFixed(1)),
-      actual_cost: Number((fCost * 1.04).toFixed(0)),
-      forecast_kwh: Number(fKwh.toFixed(1)),
-      forecast_cost: Number(fCost.toFixed(0)),
-    };
-  });
-
-  const dailyCost = slabBreakdown.reduce((a, b) => a + b.forecast_cost, 0);
-  const peakKwh = slabBreakdown.filter((s) => s.is_peak).reduce((a, b) => a + b.forecast_kwh, 0);
-  const allKwh = slabBreakdown.reduce((a, b) => a + b.forecast_kwh, 0) || 1;
-  const shiftKwh = Number((peakKwh * 0.25).toFixed(1));
-  const dailySavings = Number((shiftKwh * (11.8 - 6.4)).toFixed(0));
+    });
+  }
+  if (anomalyProfile === 'sensor_drop') {
+    const pt = actualSeries[actualSeries.length - 10];
+    const baseline = Number((cap * 0.42).toFixed(2));
+    anomalies.push({
+      id: 604,
+      organization_id: 9001,
+      meter_id: meter.id,
+      meter_code: meter.meter_code,
+      zone_name: meter.zone_name,
+      detected_at: pt.recorded_at,
+      anomaly_type: 'sensor_drop',
+      severity: 'critical',
+      actual_kw: pt.active_power_kw,
+      expected_kw: baseline,
+      residual_kw: Number((-baseline).toFixed(2)),
+      anomaly_score: 0.95,
+      detection_method: 'hybrid',
+      status: 'open',
+      resolution_note: null,
+    });
+  }
 
   return {
     forecastResponse: {
@@ -509,34 +701,15 @@ export function buildDemoSmartGridState(meter = DEMO_SMART_METERS[0], horizonHou
       test_window_hours: 48,
       injected_anomalies: 4,
       true_positives: 4,
-      false_positives: 0,
+      false_positives: 1,
       false_negatives: 0,
-      precision: 1.0,
+      precision: 0.8,
       recall: 1.0,
-      f1_score: 1.0,
+      f1_score: 0.889,
       avg_detection_latency_minutes: 14.5,
       injected_types: ['peak_spike (+65% surge)', 'phantom_load (off-hours)', 'sensor_drop (0 kW)', 'voltage_sag (192V)'],
     },
-    tariffProjection: {
-      meter_id: meter.id,
-      meter_code: meter.meter_code,
-      slabs: DEMO_TARIFF_SLABS,
-      slab_breakdown: slabBreakdown,
-      projected_daily_cost_inr: Number(dailyCost.toFixed(0)),
-      projected_monthly_cost_inr: Number((dailyCost * 30).toFixed(0)),
-      peak_share_pct: Number(((peakKwh / allKwh) * 100).toFixed(1)),
-      recommendations: [
-        {
-          title: 'Shift 25% of Peak Evening Surge flexible loads',
-          from_window: '17:00–21:59',
-          to_window: '00:00–05:59',
-          shiftable_kwh_per_day: shiftKwh,
-          estimated_daily_savings_inr: dailySavings,
-          estimated_monthly_savings_inr: dailySavings * 30,
-          rationale: `Moving ${shiftKwh} kWh/day (HVAC pre-cooling, batch lab runs, or EV/battery charging) from ₹11.80/kWh peak to ₹6.40/kWh Off-Peak Night cuts demand charges by ₹${dailySavings}/day.`,
-        },
-      ],
-    },
+    tariffProjection: computeDemoTariffProjection(meter, actualSeries, forecastSeries, activeSlabs),
   };
 }
 

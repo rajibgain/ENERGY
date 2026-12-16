@@ -21,6 +21,7 @@ from sklearn.preprocessing import StandardScaler
 from xgboost import XGBRegressor
 
 ML_ARTIFACTS_DIR = Path(__file__).resolve().parent / "ml_artifacts"
+MAX_TELEMETRY_SPAN_HOURS = 366 * 24
 
 FEATURE_COLUMNS = [
     "hour_sin",
@@ -55,10 +56,15 @@ def _utc_naive(dt: datetime) -> datetime:
     return dt
 
 
+def _artifacts_root() -> Path:
+    return Path(ML_ARTIFACTS_DIR).resolve()
+
+
 def _artifact_path(organization_id: int, meter_id: int, algorithm: str) -> Path:
     safe_algo = "".join(ch for ch in algorithm if ch.isalnum() or ch in ("_", "-"))
-    org_dir = (ML_ARTIFACTS_DIR / f"org_{int(organization_id)}").resolve()
-    if ML_ARTIFACTS_DIR.resolve() not in org_dir.parents:
+    root = _artifacts_root()
+    org_dir = (root / f"org_{int(organization_id)}").resolve()
+    if root not in org_dir.parents:
         raise ValueError("Invalid artifact directory path.")
     org_dir.mkdir(parents=True, exist_ok=True)
     return org_dir / f"meter_{int(meter_id)}_{safe_algo}.joblib"
@@ -101,10 +107,14 @@ def build_hourly_feature_frame(readings: Iterable[Any]) -> tuple[pd.DataFrame, i
             "current_a": "mean",
             "power_factor": "mean",
             "ambient_temp_c": "mean",
-            "kwh_energy": "sum",
         })
         .sort_index()
     )
+    hourly["kwh_energy"] = hourly["active_power_kw"]
+
+    span_hours = (hourly.index.max() - hourly.index.min()).total_seconds() / 3600.0
+    if span_hours > MAX_TELEMETRY_SPAN_HOURS:
+        raise ValueError("Telemetry span cannot exceed 366 days.")
 
     full_idx = pd.date_range(start=hourly.index.min(), end=hourly.index.max(), freq="1h")
     missing_mask = ~full_idx.isin(hourly.index)
@@ -138,7 +148,7 @@ def _append_engineered_features(hourly: pd.DataFrame) -> pd.DataFrame:
 
     df["roll_mean_3h"] = power.shift(1).rolling(3, min_periods=1).mean().bfill()
     df["roll_mean_24h"] = power.shift(1).rolling(24, min_periods=1).mean().bfill()
-    df["roll_std_24h"] = power.shift(1).rolling(24, min_periods=2).std().fillna(0.0)
+    df["roll_std_24h"] = power.shift(1).rolling(24, min_periods=2).std(ddof=0).fillna(0.0)
 
     df["cooling_degree_c"] = np.maximum(0.0, df["ambient_temp_c"] - 24.0)
     return df
@@ -334,7 +344,7 @@ def generate_forecasts_from_artifact(
         return []
 
     resolved = Path(artifact_path).resolve()
-    if ML_ARTIFACTS_DIR.resolve() not in resolved.parents or not resolved.exists():
+    if _artifacts_root() not in resolved.parents or not resolved.exists():
         raise FileNotFoundError("Trained model artifact could not be located.")
 
     payload = joblib.load(resolved)
@@ -509,7 +519,7 @@ def detect_hybrid_anomalies(
     sigma = float(residual_std or 0.0)
     if model_artifact_path:
         resolved = Path(model_artifact_path).resolve()
-        if ML_ARTIFACTS_DIR.resolve() in resolved.parents and resolved.exists():
+        if _artifacts_root() in resolved.parents and resolved.exists():
             payload = joblib.load(resolved)
             stlf_model = payload["model"]
             expected = np.maximum(0.0, stlf_model.predict(df[FEATURE_COLUMNS]))
@@ -525,7 +535,7 @@ def detect_hybrid_anomalies(
         iso_model = None
         if iso_artifact_path:
             iso_res = Path(iso_artifact_path).resolve()
-            if ML_ARTIFACTS_DIR.resolve() in iso_res.parents and iso_res.exists():
+            if _artifacts_root() in iso_res.parents and iso_res.exists():
                 iso_model = joblib.load(iso_res)["model"]
         if iso_model is None:
             iso_model = Pipeline([
@@ -591,7 +601,7 @@ def detect_realtime_packet_anomalies(
     iso_model = None
     if iso_artifact_path:
         iso_res = Path(iso_artifact_path).resolve()
-        if ML_ARTIFACTS_DIR.resolve() in iso_res.parents and iso_res.exists():
+        if _artifacts_root() in iso_res.parents and iso_res.exists():
             iso_model = joblib.load(iso_res)["model"]
 
     alerts = []
@@ -647,8 +657,8 @@ def evaluate_anomaly_benchmark(
     readings: Iterable[Any],
     rated_capacity_kw: float = 50.0,
 ) -> dict[str, Any]:
-    """Thesis/Viva Evaluation Benchmark:
-    Injects 4 synthetic anomalies (+45% HVAC surge, off-hour phantom load, 0 kW sensor drop,
+    """Synthetic Anomaly Detection Evaluation Benchmark:
+    Injects 4 controlled anomalies (+65% surge, off-hour phantom load, 0 kW sensor drop,
     and 192V voltage sag) into a clean test window and measures Precision, Recall, F1,
     and average detection latency.
     """
@@ -888,15 +898,29 @@ def compute_tariff_projection(
                 return item
         return None
 
-    # Use up to last 24h of actual readings for daily comparison
-    reading_list = sorted(list(readings), key=lambda r: r.recorded_at)[-24:]
+    # Use up to the latest 24 hours of actual readings for daily comparison
+    sorted_readings = sorted(list(readings), key=lambda r: _utc_naive(r.recorded_at))
+    if sorted_readings:
+        latest_ts = _utc_naive(sorted_readings[-1].recorded_at)
+        cutoff_ts = latest_ts - timedelta(hours=24)
+        reading_list = [r for r in sorted_readings if _utc_naive(r.recorded_at) > cutoff_ts]
+    else:
+        reading_list = []
+
+    hourly_actual: dict[datetime, list[float]] = {}
     for r in reading_list:
-        h = _utc_naive(r.recorded_at).hour
-        kwh = float(r.kwh_energy)
+        ts = _utc_naive(r.recorded_at)
+        hour_key = ts.replace(minute=0, second=0, microsecond=0)
+        hourly_actual.setdefault(hour_key, []).append(float(r.active_power_kw))
+
+    for hour_key, kw_vals in hourly_actual.items():
+        h = hour_key.hour
+        kwh = sum(kw_vals) / len(kw_vals)
         m = _match_slab(h)
+        rate = m["rate_per_kwh"] if m else fallback_rate
         if m:
             m["actual_kwh"] += kwh
-            m["actual_cost"] += kwh * m["rate_per_kwh"]
+            m["actual_cost"] += kwh * rate
 
     forecast_list = sorted(list(forecasts), key=lambda f: f.target_timestamp)[:24]
     total_forecast_cost = 0.0

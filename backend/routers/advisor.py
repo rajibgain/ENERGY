@@ -1,7 +1,5 @@
 import json
 import os
-import threading
-import time
 
 import requests
 from fastapi import APIRouter, Depends, HTTPException
@@ -59,11 +57,12 @@ def _workspace_context(db: Session, context: AuthContext) -> dict:
         func.count(models.BillRecord.id), func.coalesce(func.sum(models.BillRecord.amount), 0)
     ).filter(organization_bills, models.BillRecord.status == "due").one()
 
+    effective_tariff = organization.effective_tariff_rate
     ranked_zones = []
     for room in rooms:
         estimate = services.calculate_room_waste(
             room,
-            tariff_rate=organization.tariff_rate,
+            tariff_rate=effective_tariff,
             daily_op_hours=organization.operating_hours,
             carbon_factor=organization.carbon_factor,
         )
@@ -85,7 +84,8 @@ def _workspace_context(db: Session, context: AuthContext) -> dict:
             "name": organization.name[:120],
             "type": organization.organization_type,
             "state": organization.state,
-            "tariff_rate_inr_per_kwh": organization.tariff_rate,
+            "tariff_mode": getattr(organization, "tariff_mode", "flat"),
+            "tariff_rate_inr_per_kwh": round(effective_tariff, 2),
             "operating_hours_per_day": organization.operating_hours,
             "carbon_factor_kg_per_kwh": organization.carbon_factor,
         },

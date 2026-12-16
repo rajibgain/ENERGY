@@ -17,11 +17,18 @@ function getPasswordRequirements(password) {
 }
 
 export default function AuthScreen({ onAuthenticated, onDemo }) {
-  const queryParams = new URLSearchParams(window.location.search);
-  const fragmentParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-  const inviteToken = fragmentParams.get('invite') || queryParams.get('invite') || '';
-  const [resetToken, setResetToken] = useState(fragmentParams.get('reset') || queryParams.get('reset') || queryParams.get('token') || '');
-  const [mode, setMode] = useState(resetToken ? 'reset' : inviteToken ? 'signup' : 'login');
+  const readUrlTokens = () => {
+    const queryParams = new URLSearchParams(window.location.search);
+    const fragmentParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    return {
+      invite: fragmentParams.get('invite') || queryParams.get('invite') || '',
+      reset: fragmentParams.get('reset') || queryParams.get('reset') || queryParams.get('token') || '',
+    };
+  };
+  const initialTokens = readUrlTokens();
+  const [inviteToken, setInviteToken] = useState(initialTokens.invite);
+  const [resetToken, setResetToken] = useState(initialTokens.reset);
+  const [mode, setMode] = useState(initialTokens.reset ? 'reset' : initialTokens.invite ? 'signup' : 'login');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -55,12 +62,30 @@ export default function AuthScreen({ onAuthenticated, onDemo }) {
   };
 
   const backToSignIn = () => {
-    if (resetToken) {
+    if (resetToken || inviteToken) {
       setResetToken('');
+      setInviteToken('');
       window.history.replaceState({}, '', window.location.pathname);
     }
     changeMode('login');
   };
+
+  useEffect(() => {
+    const syncFromHash = () => {
+      const next = readUrlTokens();
+      setInviteToken(next.invite);
+      setResetToken(next.reset);
+      if (next.reset) {
+        setMode('reset');
+        setError('');
+      } else if (next.invite) {
+        setMode('signup');
+        setError('');
+      }
+    };
+    window.addEventListener('hashchange', syncFromHash);
+    return () => window.removeEventListener('hashchange', syncFromHash);
+  }, []);
 
   useEffect(() => {
     if (inviteToken || resetToken || isRecoveryRequest || !GOOGLE_CLIENT_ID) return undefined;
@@ -198,23 +223,23 @@ export default function AuthScreen({ onAuthenticated, onDemo }) {
         return;
       }
     }
-    setBusy(true);
-    setError('');
+      setBusy(true);
+      setError('');
       setNotice('');
-    try {
-      const result = inviteToken
-        ? await acceptInvitation({ token: inviteToken, full_name: form.full_name, email: form.email, password: form.password })
-        : isSignup
-          ? await signUp(form)
-          : await signIn({ email: form.email, password: form.password });
-      window.history.replaceState({}, '', window.location.pathname);
-      onAuthenticated((isSignup || Boolean(inviteToken)) ? { ...result, isNewSignup: true } : result);
-    } catch (requestError) {
-      setError(errorMessage(requestError, 'We could not verify those details. Please try again.'));
-    } finally {
-      setBusy(false);
-    }
-  };
+      try {
+        const result = inviteToken
+          ? await acceptInvitation({ token: inviteToken, full_name: form.full_name, email: form.email, password: form.password })
+          : isSignup
+            ? await signUp(form)
+            : await signIn({ email: form.email, password: form.password });
+        window.history.replaceState({}, '', window.location.pathname);
+        onAuthenticated((isSignup || Boolean(inviteToken)) ? { ...result, isNewSignup: true } : result);
+      } catch (requestError) {
+        setError(errorMessage(requestError, 'We could not verify those details. Please try again.'));
+      } finally {
+        setBusy(false);
+      }
+    };
 
   return (
     <main className="ss-auth-page">
@@ -222,11 +247,11 @@ export default function AuthScreen({ onAuthenticated, onDemo }) {
         <div className="ss-auth-showcase-grain" />
         <a className="ss-auth-brand" href={import.meta.env.BASE_URL} aria-label="SyncSpace home"><span className="ss-auth-brand-mark"><Zap size={17} fill="currentColor" /></span><span><strong>syncspace</strong><small>Simple energy tracking</small></span></a>
         <div className="ss-auth-story">
-          <span className="ss-auth-kicker"><i /> EASY ELECTRICITY MANAGEMENT</span>
+          <span className="ss-auth-kicker"><i /> WORKPLACE ENERGY MANAGEMENT</span>
           <h1>See where power goes,<br />save <em>every day.</em></h1>
           <p>Track electricity across your buildings and rooms, spot hidden waste, and lower your monthly bills—no technical background needed.</p>
         </div>
-        <div className="ss-auth-showcase-bottom"><span><Leaf size={14} /> Built for the places that power your work</span><span>01 — INDIA</span></div>
+        <div className="ss-auth-showcase-bottom"><span><Leaf size={14} /> Built for campuses, offices, and multi-site teams</span><span>INDIA TARIFF &amp; ECBC READY</span></div>
       </section>
 
       <section className="ss-auth-panel">

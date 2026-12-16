@@ -141,22 +141,3 @@ def send_energy_gap_alert(to: str, org_name: str, room_name: str, waste_kwh: flo
     body_text = f"High energy gap for {room_name} in {org_name}: {waste_kwh:.2f} kWh/day (₹{daily_loss:,.2f}/day)."
     return send_email(to=to, subject=subject, body_html=body_html, body_text=body_text)
 
-
-def send_anomaly_alert(to: str, org_name: str, month: str, current_amount: float, rolling_avg: float) -> bool:
-    safe_month = html.escape(month, quote=True)
-    pct_over = round(((current_amount - rolling_avg) / rolling_avg) * 100.0, 1)
-    subject = f"Warning: Bill anomaly detected for {month} (+{pct_over}%) — {org_name}"
-    body_html = f"""
-    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #1a2920; background: #fff5f2; border: 1px solid #f0cfc4; border-radius: 8px;">
-        <h2 style="color: #943216; margin-top: 0;">Statistical Bill Anomaly Flagged</h2>
-        <p>SyncSpace detected that your total electricity expenditure for <strong>{safe_month}</strong> is <strong>{pct_over}% higher</strong> than the 3-month rolling average.</p>
-        <table style="width: 100%; border-collapse: collapse; margin: 20px 0;">
-            <tr><td style="padding: 8px 0; color: #798076;">{safe_month} Billed Total:</td><td><strong style="color: #943216;">₹{current_amount:,.2f}</strong></td></tr>
-            <tr><td style="padding: 8px 0; color: #798076;">3-Month Rolling Average:</td><td><strong>₹{rolling_avg:,.2f}</strong></td></tr>
-        </table>
-        <p style="font-size: 13px; color: #798076;">Check for uncommissioned equipment, HVAC scheduling gaps, or tariff changes.</p>
-    </div>
-    """
-    body_text = f"Bill Anomaly Flagged for {org_name}\nMonth: {month}\nBilled Total: ₹{current_amount:,.2f}\n3-Month Rolling Avg: ₹{rolling_avg:,.2f} (+{pct_over}%)"
-    return send_email(to=to, subject=subject, body_html=body_html, body_text=body_text)
-

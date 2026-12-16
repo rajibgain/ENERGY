@@ -9,10 +9,11 @@ const STARTER_QUESTIONS = [
   'How can I lower my monthly bill?',
 ];
 
-const makeMessage = (role, content) => ({ id: `${Date.now()}-${Math.random()}`, role, content });
+let nextAdvisorMsgId = 1;
+const makeMessage = (role, content) => ({ id: `adv-${nextAdvisorMsgId++}`, role, content });
 const welcomeMessage = makeMessage('assistant', 'Hi! I’m your energy helper. Ask me in plain English how to save electricity, cut bills, or fix waste in your rooms.');
 
-export default function EnergyAdvisor({ isDemo, isOnline }) {
+export default function EnergyAdvisor({ isDemo, isOnline, hidden = false }) {
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState([welcomeMessage]);
   const [draft, setDraft] = useState('');
@@ -67,15 +68,19 @@ export default function EnergyAdvisor({ isDemo, isOnline }) {
       const history = previousMessages
         .filter((message) => message.role === 'user' || message.role === 'assistant')
         .slice(-8)
-        .map(({ role, content }) => ({ role, content }));
+        .map(({ role, content }) => ({ role, content: String(content || '').slice(0, 2000) }));
       const response = await askEnergyAdvisor({ question, history });
       setMessages((current) => [...current, makeMessage('assistant', response.answer)]);
     } catch (requestError) {
+      setMessages(previousMessages);
+      if (!suggestedQuestion) setDraft(question);
       setError(errorMessage(requestError, 'The energy advisor could not respond. Please try again.'));
     } finally {
       setBusy(false);
     }
   };
+
+  if (hidden) return null;
 
   return (
     <div className="ss-advisor-root">
@@ -94,8 +99,8 @@ export default function EnergyAdvisor({ isDemo, isOnline }) {
           </article>)}
           {busy && <article className="ss-advisor-message is-assistant"><span className="ss-advisor-message-icon"><Bot size={13} /></span><p className="ss-advisor-thinking"><LoaderCircle size={13} className="ss-spin" /> Reviewing your workspace…</p></article>}
           {messages.length === 1 && canAsk && <div className="ss-advisor-prompts"><span>TRY ASKING</span>{STARTER_QUESTIONS.map((question) => <button type="button" key={question} disabled={busy} onClick={(event) => void sendMessage(event, question)}>{question}</button>)}</div>}
-          {isDemo && <div className="ss-advisor-notice"><ShieldCheck size={14} /><span>Sign in to use the live advisor. It needs an AI key configured on the workspace API.</span></div>}
-          {!isDemo && !isOnline && <div className="ss-advisor-notice"><ShieldCheck size={14} /><span>Connect to your workspace API to start an advisor chat.</span></div>}
+          {isDemo && <div className="ss-advisor-notice"><ShieldCheck size={14} /><span>Sign in to use the live advisor. It uses your connected SyncSpace service and AI configuration.</span></div>}
+          {!isDemo && !isOnline && <div className="ss-advisor-notice"><ShieldCheck size={14} /><span>Connect to your SyncSpace server to start an advisor chat.</span></div>}
           {error && <div className="ss-advisor-error" role="alert">{error}</div>}
         </div>
 

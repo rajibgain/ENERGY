@@ -1,8 +1,8 @@
 import axios from 'axios';
 
 const localApiHost = typeof window !== 'undefined' && window.location.hostname === 'localhost' ? 'localhost' : '127.0.0.1';
-const configuredApiRoot = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/$/, '');
-const API_ROOT = configuredApiRoot || (import.meta.env.DEV ? `http://${localApiHost}:8000` : '');
+const configuredApiRoot = import.meta.env?.VITE_API_BASE_URL?.trim().replace(/\/$/, '');
+const API_ROOT = configuredApiRoot || (import.meta.env?.DEV ? `http://${localApiHost}:8000` : '');
 export const API_BASE = `${API_ROOT}/api/v1`;
 
 const apiNotConfiguredError = () => Object.assign(
@@ -21,8 +21,37 @@ API.interceptors.request.use((config) => {
   return config;
 });
 
+const stripPydanticPrefix = (message) => String(message || '').replace(/^Value error,\s*/i, '');
+
+const formatApiDetail = (detail) => {
+  if (!detail) return '';
+  if (typeof detail === 'string') return stripPydanticPrefix(detail);
+  if (Array.isArray(detail)) {
+    return detail
+      .map((item) => {
+        if (typeof item === 'string') return stripPydanticPrefix(item);
+        const message = stripPydanticPrefix(item?.msg || item?.message || '');
+        const location = Array.isArray(item?.loc)
+          ? item.loc.filter((part) => part !== 'body' && part !== 'query').join(' · ')
+          : '';
+        return location && message ? `${location}: ${message}` : message;
+      })
+      .filter(Boolean)
+      .join(' · ');
+  }
+  if (typeof detail === 'object') {
+    return stripPydanticPrefix(detail.msg || detail.message || 'Invalid request data.');
+  }
+  return stripPydanticPrefix(String(detail));
+};
+
 export const errorMessage = (error, fallback = 'Something went wrong. Please try again.') =>
-  error?.response?.data?.detail || (error?.code === 'API_NOT_CONFIGURED' ? 'Account workspaces are not configured on this site. Explore the demo or contact the administrator.' : error?.code === 'ERR_NETWORK' ? 'The workspace service is unavailable. Start the API and try again.' : fallback);
+  formatApiDetail(error?.response?.data?.detail)
+  || (error?.code === 'API_NOT_CONFIGURED'
+    ? 'Account workspaces are not configured on this site. Explore the demo or contact the administrator.'
+    : error?.code === 'ERR_NETWORK'
+      ? 'The workspace service is unavailable. Start the API and try again.'
+      : fallback);
 
 export const checkBackendHealth = async () => {
   if (!API_ROOT) throw apiNotConfiguredError();

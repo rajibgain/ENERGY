@@ -3,9 +3,12 @@ import test from 'node:test';
 import {
   buildScheduleProfile,
   calculateWorkspaceDashboard,
+  canonicalScheduleDay,
   resolveEffectiveTariffRate,
   roomEstimate,
   scheduledHoursPerDay,
+  slabCoversHour,
+  validateScheduleEntry,
 } from '../src/utils/energyModel.js';
 
 test('roomEstimate matches exact 4.5 kW / 2h benchmark', () => {
@@ -81,4 +84,52 @@ test('buildScheduleProfile renders overnight schedules across midnight boundary'
   assert.equal(tuesday.points[0].load, 2);
   assert.equal(tuesday.points[5].load, 2);
   assert.equal(tuesday.points[6].load, 0);
+});
+
+
+test('validateScheduleEntry rejects zero-duration, invalid day, and weekday/overnight overlaps', () => {
+  assert.equal(canonicalScheduleDay('everyday'), 'Everyday');
+  assert.equal(canonicalScheduleDay('friDAY'), 'Friday');
+
+  assert.match(
+    validateScheduleEntry({ day_of_week: 'Monday', start_time: '09:00', end_time: '09:00' }, []),
+    /cannot be the same/i,
+  );
+  assert.match(
+    validateScheduleEntry({ day_of_week: 'Funday', start_time: '09:00', end_time: '10:00' }, []),
+    /valid day/i,
+  );
+  assert.match(
+    validateScheduleEntry(
+      { day_of_week: 'Everyday', start_time: '16:00', end_time: '18:00' },
+      [{ day_of_week: 'Monday', start_time: '17:00', end_time: '19:00' }],
+    ),
+    /overlaps/i,
+  );
+  assert.match(
+    validateScheduleEntry(
+      { day_of_week: 'Tuesday', start_time: '01:00', end_time: '04:00' },
+      [{ day_of_week: 'Monday', start_time: '22:00', end_time: '03:00' }],
+    ),
+    /overlaps/i,
+  );
+  assert.equal(
+    validateScheduleEntry(
+      { day_of_week: 'Wednesday', start_time: '09:00', end_time: '17:00' },
+      [{ day_of_week: 'Monday', start_time: '09:00', end_time: '17:00' }],
+    ),
+    '',
+  );
+});
+
+test('slabCoversHour handles regular and overnight wrap-around tariff windows', () => {
+  const daySlab = { start_hour: 9, end_hour: 17 };
+  assert.equal(slabCoversHour(daySlab, 9), true);
+  assert.equal(slabCoversHour(daySlab, 17), true);
+  assert.equal(slabCoversHour(daySlab, 18), false);
+
+  const nightSlab = { start_hour: 22, end_hour: 5 };
+  assert.equal(slabCoversHour(nightSlab, 23), true);
+  assert.equal(slabCoversHour(nightSlab, 2), true);
+  assert.equal(slabCoversHour(nightSlab, 12), false);
 });

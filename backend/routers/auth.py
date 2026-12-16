@@ -117,14 +117,6 @@ def invite_digest(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def _rate_limit_login(key: str):
-    login_limiter.check(key)
-
-
-def _clear_login_limit(key: str):
-    login_limiter.clear(key)
-
-
 @router.post("/register", response_model=schemas.SessionView, status_code=status.HTTP_201_CREATED)
 def register(payload: schemas.RegisterRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     registration_limiter.check(_client_ip(request))
@@ -148,6 +140,9 @@ def register(payload: schemas.RegisterRequest, request: Request, response: Respo
         db.commit()
         db.refresh(user)
         db.refresh(membership)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="An account with this email already exists. Sign in or use your invitation link.")
     except Exception:
         db.rollback()
         raise
@@ -236,7 +231,7 @@ def register_with_google(payload: schemas.GoogleRegisterRequest, response: Respo
     registration_limiter.check(client_ip)
     login_ip_limiter.check(client_ip)
     rate_key = f"{client_ip}:google-register"
-    _rate_limit_login(rate_key)
+    login_limiter.check(rate_key)
     claims = verified_google_identity(payload.credential)
     email = claims["email"]
     google_sub = claims["sub"]
@@ -245,7 +240,8 @@ def register_with_google(payload: schemas.GoogleRegisterRequest, response: Respo
     ).first():
         raise HTTPException(status_code=409, detail="This Google account already has a workspace. Switch to Sign in.")
 
-    full_name = str(claims.get("name") or email.split("@", 1)[0]).strip()[:120]
+    fallback_name = email.split("@", 1)[0][:120]
+    full_name = str(claims.get("name") or fallback_name).strip()[:120] or fallback_name
     organization = models.Organization(
         name=payload.organization_name.strip(),
         organization_type=payload.organization_type.strip(),
@@ -253,7 +249,7 @@ def register_with_google(payload: schemas.GoogleRegisterRequest, response: Respo
     )
     user = models.User(
         email=email,
-        full_name=full_name or email.split("@", 1)[0],
+        full_name=full_name,
         password_hash=hash_password(secrets.token_urlsafe(48)),
         google_sub=google_sub,
     )
@@ -272,7 +268,7 @@ def register_with_google(payload: schemas.GoogleRegisterRequest, response: Respo
         db.rollback()
         raise
 
-    _clear_login_limit(rate_key)
+    login_limiter.clear(rate_key)
     set_session_cookie(response, user.id, organization.id, user.session_version)
     return session_payload(user, membership)
 
@@ -334,7 +330,7 @@ def login_with_google(payload: schemas.GoogleLoginRequest, request: Request, res
     client_ip = _client_ip(request)
     login_ip_limiter.check(client_ip)
     rate_key = f"{client_ip}:google-login"
-    _rate_limit_login(rate_key)
+    login_limiter.check(rate_key)
     claims = verified_google_identity(payload.credential)
     user = db.query(models.User).filter(models.User.google_sub == claims["sub"]).first()
     if not user:
@@ -368,7 +364,7 @@ def login_with_google(payload: schemas.GoogleLoginRequest, request: Request, res
     if not membership:
         raise HTTPException(status_code=403, detail="No active workspace is assigned to this account. Use a workspace invitation.")
 
-    _clear_login_limit(rate_key)
+    login_limiter.clear(rate_key)
     set_session_cookie(response, user.id, membership.organization_id, user.session_version)
     return session_payload(user, membership)
 
@@ -380,7 +376,7 @@ def login(payload: schemas.LoginRequest, request: Request, response: Response, d
     login_ip_limiter.check(client_ip)
     email_key = hashlib.sha256(email.encode("utf-8")).hexdigest()
     limit_key = f"{client_ip}:{email_key}"
-    _rate_limit_login(limit_key)
+    login_limiter.check(limit_key)
 
     user = db.query(models.User).filter(models.User.email == email).first()
     password_ok = verify_password(payload.password, user.password_hash if user else _DUMMY_PASSWORD_HASH)
@@ -396,7 +392,7 @@ def login(payload: schemas.LoginRequest, request: Request, response: Response, d
     if not membership:
         raise HTTPException(status_code=403, detail="No active workspace is assigned to this account. Use a workspace invitation.")
 
-    _clear_login_limit(limit_key)
+    login_limiter.clear(limit_key)
     set_session_cookie(response, user.id, membership.organization_id, user.session_version)
     return session_payload(user, membership)
 
@@ -513,6 +509,7 @@ def suspend_member(
 @router.post("/invitations", status_code=status.HTTP_201_CREATED)
 def create_invitation(
     payload: schemas.InvitationCreate,
+    background_tasks: BackgroundTasks,
     context: AuthContext = Depends(require_roles("owner", "admin")),
     db: Session = Depends(get_db),
 ):
@@ -549,9 +546,10 @@ def create_invitation(
     db.commit()
     db.refresh(invitation)
 
-    # Trigger SMTP email if configured
+    # Trigger SMTP email asynchronously if configured
     invite_url = _frontend_token_link("invite", token)
-    send_invitation_email(
+    background_tasks.add_task(
+        send_invitation_email,
         to=email,
         inviter_name=context.user.full_name,
         org_name=context.organization.name,
@@ -563,16 +561,22 @@ def create_invitation(
 
 @router.get("/invitations", response_model=list[schemas.InvitationView])
 def list_invitations(context: AuthContext = Depends(require_roles("owner", "admin")), db: Session = Depends(get_db)):
-    return (
+    now = models.utc_now()
+    rows = (
         db.query(models.Invitation)
         .filter(
             models.Invitation.organization_id == context.organization.id,
             models.Invitation.accepted_at.is_(None),
-            models.Invitation.expires_at > models.utc_now(),
         )
         .order_by(models.Invitation.created_at.desc())
         .all()
     )
+    active = []
+    for inv in rows:
+        exp = inv.expires_at.replace(tzinfo=timezone.utc) if inv.expires_at.tzinfo is None else inv.expires_at.astimezone(timezone.utc)
+        if exp > now:
+            active.append(inv)
+    return active
 
 
 @router.delete("/invitations/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT)

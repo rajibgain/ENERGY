@@ -13,6 +13,8 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import models
+import ml_engine
+import rate_limiter
 from auth_security import hash_password, create_session_token, COOKIE_NAME
 from database import Base, get_db
 from main import app
@@ -28,13 +30,26 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_
 
 
 @pytest.fixture(scope="session", autouse=True)
-def setup_test_db():
+def setup_test_db(tmp_path_factory):
+    original_artifacts_dir = ml_engine.ML_ARTIFACTS_DIR
+    ml_engine.ML_ARTIFACTS_DIR = tmp_path_factory.mktemp("ml_artifacts")
     Base.metadata.create_all(bind=test_engine)
     from seed_appliances import seed_default_appliances
     with TestingSessionLocal() as db:
         seed_default_appliances(db)
     yield
+    ml_engine.ML_ARTIFACTS_DIR = original_artifacts_dir
     Base.metadata.drop_all(bind=test_engine)
+
+
+@pytest.fixture(autouse=True)
+def reset_in_memory_rate_limiters():
+    for attr in dir(rate_limiter):
+        obj = getattr(rate_limiter, attr)
+        if isinstance(obj, rate_limiter.RateLimiter):
+            with obj._lock:
+                obj._memory_store.clear()
+    yield
 
 
 @pytest.fixture

@@ -1,7 +1,10 @@
+import math
 import os
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from database import initialize_database
@@ -196,3 +199,25 @@ app.include_router(smart_grid.router)
 @app.get("/")
 def read_root():
     return {"message": "SyncSpace AI Backend is running!", "status": "success"}
+
+
+def _sanitize_nonfinite(value):
+    if isinstance(value, float) and not math.isfinite(value):
+        if math.isnan(value):
+            return "NaN"
+        return "Infinity" if value > 0 else "-Infinity"
+    if isinstance(value, dict):
+        return {k: _sanitize_nonfinite(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_nonfinite(item) for item in value]
+    if isinstance(value, tuple):
+        return [_sanitize_nonfinite(item) for item in value]
+    return value
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    safe_errors = _sanitize_nonfinite(
+        jsonable_encoder(exc.errors(), custom_encoder={float: _sanitize_nonfinite})
+    )
+    return JSONResponse(status_code=422, content={"detail": safe_errors})

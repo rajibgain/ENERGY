@@ -1,4 +1,5 @@
 import { Component } from 'react';
+import { AlertTriangle } from 'lucide-react';
 
 export default class ErrorBoundary extends Component {
   constructor(props) {
@@ -35,7 +36,7 @@ export default class ErrorBoundary extends Component {
           <div style={{
             background: '#ffffff',
             border: '1px solid #d2d6c9',
-            borderRadius: '12px',
+            borderRadius: '14px',
             padding: '32px',
             maxWidth: '480px',
             width: '100%',
@@ -46,27 +47,26 @@ export default class ErrorBoundary extends Component {
               width: '48px',
               height: '48px',
               borderRadius: '50%',
-              background: '#fee2e2',
-              color: '#b91c1c',
+              background: '#fdf0ed',
+              color: '#b54724',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              margin: '0 auto 16px',
-              fontSize: '22px'
+              margin: '0 auto 16px'
             }}>
-              ⚠️
+              <AlertTriangle size={22} aria-hidden="true" />
             </div>
-            <h2 style={{ fontSize: '20px', fontWeight: 600, margin: '0 0 8px' }}>Something went wrong</h2>
-            <p style={{ fontSize: '13px', color: '#566055', margin: '0 0 20px', lineHeight: 1.5 }}>
-              SyncSpace encountered an unexpected interface error. You can reload the workspace or return to the sign-in screen.
+            <h2 style={{ fontSize: '20px', fontWeight: 600, margin: '0 0 8px', color: '#19362a' }}>Something went wrong</h2>
+            <p style={{ fontSize: '14px', color: '#566055', margin: '0 0 20px', lineHeight: 1.55 }}>
+              SyncSpace encountered an unexpected interface error. Reload the workspace to continue safely.
             </p>
             {import.meta.env.DEV && this.state.error?.message && (
               <pre style={{
                 background: '#f9f9f6',
                 border: '1px solid #e1e3d8',
-                borderRadius: '6px',
-                padding: '10px',
-                fontSize: '11px',
+                borderRadius: '8px',
+                padding: '10px 12px',
+                fontSize: '12px',
                 color: '#b54724',
                 textAlign: 'left',
                 overflowX: 'auto',
@@ -76,6 +76,7 @@ export default class ErrorBoundary extends Component {
               </pre>
             )}
             <button
+              type="button"
               onClick={this.handleReset}
               style={{
                 width: '100%',

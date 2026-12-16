@@ -184,7 +184,7 @@ def build_audit_pdf(
         slab_rows = [["Slab", "Window", "Rate (INR/kWh)", "Peak", "Forecast kWh", "Forecast Cost (INR)"]]
         for s in tariff_projection["slab_breakdown"]:
             slab_rows.append([
-                s["slab_name"],
+                str(s["slab_name"])[:24],
                 s["hours_range"],
                 f"{s['rate_per_kwh']:.2f}",
                 "Peak" if s["is_peak"] else "Off/Normal",

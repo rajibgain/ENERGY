@@ -13,6 +13,7 @@ from typing import List
 import pandas as pd
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import crud
@@ -223,8 +224,9 @@ def _sync_anomalies_for_meter(
                 residual_std=res_std,
             ))
         if stream_readings:
-            stream_packets = [
-                {
+            prior_history = list(batch_readings)
+            for r in stream_readings:
+                pkt = {
                     "recorded_at": ml_engine._utc_naive(r.recorded_at),
                     "active_power_kw": float(r.active_power_kw),
                     "voltage_v": float(r.voltage_v if r.voltage_v is not None else 230.0),
@@ -232,15 +234,14 @@ def _sync_anomalies_for_meter(
                     "power_factor": float(r.power_factor if r.power_factor is not None else 0.95),
                     "ambient_temp_c": float(r.ambient_temp_c if r.ambient_temp_c is not None else 26.0),
                 }
-                for r in stream_readings
-            ]
-            detected.extend(ml_engine.detect_realtime_packet_anomalies(
-                packets=stream_packets,
-                history_readings=batch_readings or readings,
-                rated_capacity_kw=meter.rated_capacity_kw,
-                iso_artifact_path=iso_path,
-                residual_std=res_std,
-            ))
+                detected.extend(ml_engine.detect_realtime_packet_anomalies(
+                    packets=[pkt],
+                    history_readings=prior_history,
+                    rated_capacity_kw=meter.rated_capacity_kw,
+                    iso_artifact_path=iso_path,
+                    residual_std=res_std,
+                ))
+                prior_history.append(r)
 
     existing_keys = {
         (ml_engine._utc_naive(a.detected_at), a.anomaly_type)
@@ -276,7 +277,7 @@ def _sync_anomalies_for_meter(
     return created
 
 
-# ── Smart Meter Registry ───────────────────────────────────────────────────
+# Smart Meter Registry
 
 
 @router.get("/meters/", response_model=List[schemas.SmartMeterView])
@@ -324,8 +325,12 @@ def create_smart_meter(
         is_active=True,
     )
     db.add(meter)
-    db.commit()
-    db.refresh(meter)
+    try:
+        db.commit()
+        db.refresh(meter)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=f"Meter code '{code}' already exists in this organization.")
     return meter
 
 
@@ -338,6 +343,9 @@ def update_smart_meter(
 ):
     meter = _get_meter_or_404(db, meter_id, context.organization.id)
     updates = payload.model_dump(exclude_unset=True)
+    for required_field in ("zone_name", "meter_type", "rated_capacity_kw", "location_tag", "is_active"):
+        if required_field in updates and updates[required_field] is None:
+            raise HTTPException(status_code=422, detail=f"{required_field.replace('_', ' ').title()} cannot be null.")
     if "room_id" in updates and updates["room_id"] is not None:
         if not crud.get_room(db, updates["room_id"], context.organization.id):
             raise HTTPException(status_code=404, detail="Zone not found in this organization.")
@@ -368,7 +376,7 @@ def delete_smart_meter(
     ]
     db.delete(meter)
     db.commit()
-    artifacts_root = ml_engine.ML_ARTIFACTS_DIR.resolve()
+    artifacts_root = Path(ml_engine.ML_ARTIFACTS_DIR).resolve()
     for raw_path in artifact_paths:
         if not raw_path:
             continue
@@ -380,7 +388,7 @@ def delete_smart_meter(
             pass
 
 
-# ── Telemetry Ingestion, CSV Importer & Simulator ──────────────────────────
+# Telemetry Ingestion, CSV Importer & Simulator
 
 
 @router.post("/telemetry/ingest", response_model=schemas.TelemetryIngestResponse)
@@ -455,71 +463,72 @@ def upload_telemetry_csv(
     if len(content) > MAX_TELEMETRY_CSV_BYTES:
         raise HTTPException(status_code=413, detail="CSV files must be 10 MB or smaller.")
 
+    parsed_rows = []
     try:
         text = content.decode("utf-8-sig")
         reader = csv.DictReader(io.StringIO(text))
+        if not reader.fieldnames:
+            raise HTTPException(status_code=422, detail="The telemetry CSV file is empty.")
+
+        header_map = {h.strip().lower(): h for h in reader.fieldnames}
+        ts_key = next((k for k in ("timestamp", "recorded_at", "datetime", "time", "date") if k in header_map), None)
+        pwr_key = next((k for k in ("active_power_kw", "power_kw", "kw", "kwh", "kwh_reading", "load_kw") if k in header_map), None)
+        if not ts_key or not pwr_key:
+            raise HTTPException(
+                status_code=422,
+                detail="CSV must include 'timestamp' (or 'recorded_at') and 'active_power_kw' (or 'kwh') columns.",
+            )
+
+        v_key = next((k for k in ("voltage_v", "voltage") if k in header_map), None)
+        c_key = next((k for k in ("current_a", "current") if k in header_map), None)
+        pf_key = next((k for k in ("power_factor", "pf") if k in header_map), None)
+        temp_key = next((k for k in ("ambient_temp_c", "temperature", "temp_c") if k in header_map), None)
+
+        for idx, row in enumerate(reader, start=2):
+            if idx > MAX_TELEMETRY_CSV_ROWS + 1:
+                raise HTTPException(status_code=413, detail=f"CSV may contain at most {MAX_TELEMETRY_CSV_ROWS} telemetry rows.")
+            raw_ts = (row.get(header_map[ts_key]) or "").strip()
+            raw_pwr = (row.get(header_map[pwr_key]) or "").strip()
+            if not raw_ts or not raw_pwr:
+                continue
+            try:
+                ts = _parse_utc_naive(raw_ts)
+                pwr = float(raw_pwr.replace(",", ""))
+                if not math.isfinite(pwr) or pwr < 0:
+                    continue
+
+                raw_v = (row.get(header_map[v_key]) or "").strip() if v_key else ""
+                voltage = float(raw_v) if raw_v else 230.0
+                raw_pf = (row.get(header_map[pf_key]) or "").strip() if pf_key else ""
+                pf = float(raw_pf) if raw_pf else 0.95
+                if not math.isfinite(voltage) or voltage < 0 or not math.isfinite(pf):
+                    continue
+                pf = max(0.0, min(1.0, pf))
+
+                raw_c = (row.get(header_map[c_key]) or "").strip() if c_key else ""
+                current = float(raw_c) if raw_c else (pwr * 1000.0) / max(voltage * pf, 1.0)
+                raw_t = (row.get(header_map[temp_key]) or "").strip() if temp_key else ""
+                temp = float(raw_t) if raw_t else 26.0
+                if not math.isfinite(current) or current < 0 or not math.isfinite(temp) or temp < -50 or temp > 100:
+                    continue
+            except (ValueError, TypeError, OverflowError):
+                continue
+
+            parsed_rows.append({
+                "recorded_at": ts,
+                "active_power_kw": round(pwr, 4),
+                "voltage_v": round(voltage, 2),
+                "current_a": round(current, 3),
+                "power_factor": round(pf, 3),
+                "ambient_temp_c": round(temp, 2),
+                "kwh_energy": round(pwr, 4),
+                "is_interpolated": False,
+                "source": "csv_upload",
+            })
+    except HTTPException:
+        raise
     except (UnicodeDecodeError, csv.Error) as exc:
         raise HTTPException(status_code=422, detail="Could not read telemetry CSV file.") from exc
-
-    if not reader.fieldnames:
-        raise HTTPException(status_code=422, detail="The telemetry CSV file is empty.")
-
-    header_map = {h.strip().lower(): h for h in reader.fieldnames}
-    ts_key = next((k for k in ("timestamp", "recorded_at", "datetime", "time", "date") if k in header_map), None)
-    pwr_key = next((k for k in ("active_power_kw", "power_kw", "kw", "kwh", "kwh_reading", "load_kw") if k in header_map), None)
-    if not ts_key or not pwr_key:
-        raise HTTPException(
-            status_code=422,
-            detail="CSV must include 'timestamp' (or 'recorded_at') and 'active_power_kw' (or 'kwh') columns.",
-        )
-
-    v_key = next((k for k in ("voltage_v", "voltage") if k in header_map), None)
-    c_key = next((k for k in ("current_a", "current") if k in header_map), None)
-    pf_key = next((k for k in ("power_factor", "pf") if k in header_map), None)
-    temp_key = next((k for k in ("ambient_temp_c", "temperature", "temp_c") if k in header_map), None)
-
-    parsed_rows = []
-    for idx, row in enumerate(reader, start=2):
-        if idx > MAX_TELEMETRY_CSV_ROWS + 1:
-            raise HTTPException(status_code=413, detail=f"CSV may contain at most {MAX_TELEMETRY_CSV_ROWS} telemetry rows.")
-        raw_ts = (row.get(header_map[ts_key]) or "").strip()
-        raw_pwr = (row.get(header_map[pwr_key]) or "").strip()
-        if not raw_ts or not raw_pwr:
-            continue
-        try:
-            ts = _parse_utc_naive(raw_ts)
-            pwr = float(raw_pwr.replace(",", ""))
-            if not math.isfinite(pwr) or pwr < 0:
-                continue
-
-            raw_v = (row.get(header_map[v_key]) or "").strip() if v_key else ""
-            voltage = float(raw_v) if raw_v else 230.0
-            raw_pf = (row.get(header_map[pf_key]) or "").strip() if pf_key else ""
-            pf = float(raw_pf) if raw_pf else 0.95
-            if not math.isfinite(voltage) or voltage < 0 or not math.isfinite(pf):
-                continue
-            pf = max(0.0, min(1.0, pf))
-
-            raw_c = (row.get(header_map[c_key]) or "").strip() if c_key else ""
-            current = float(raw_c) if raw_c else (pwr * 1000.0) / max(voltage * pf, 1.0)
-            raw_t = (row.get(header_map[temp_key]) or "").strip() if temp_key else ""
-            temp = float(raw_t) if raw_t else 26.0
-            if not math.isfinite(current) or current < 0 or not math.isfinite(temp) or temp < -50 or temp > 100:
-                continue
-        except (ValueError, TypeError, OverflowError):
-            continue
-
-        parsed_rows.append({
-            "recorded_at": ts,
-            "active_power_kw": round(pwr, 4),
-            "voltage_v": round(voltage, 2),
-            "current_a": round(current, 3),
-            "power_factor": round(pf, 3),
-            "ambient_temp_c": round(temp, 2),
-            "kwh_energy": round(pwr, 4),
-            "is_interpolated": False,
-            "source": "csv_upload",
-        })
 
     if not parsed_rows:
         raise HTTPException(status_code=422, detail="No valid telemetry rows found in the CSV file.")
@@ -534,8 +543,11 @@ def upload_telemetry_csv(
         "current_a": "mean",
         "power_factor": "mean",
         "ambient_temp_c": "mean",
-        "kwh_energy": "sum",
     }).sort_index()
+    hourly["kwh_energy"] = hourly["active_power_kw"]
+    span_hours = (hourly.index.max() - hourly.index.min()).total_seconds() / 3600.0
+    if span_hours > ml_engine.MAX_TELEMETRY_SPAN_HOURS:
+        raise HTTPException(status_code=422, detail="Telemetry CSV time span cannot exceed 366 days.")
     full_idx = pd.date_range(start=hourly.index.min(), end=hourly.index.max(), freq="1h")
     missing_mask = ~full_idx.isin(hourly.index)
     interpolated_count = int(missing_mask.sum())
@@ -617,7 +629,7 @@ def get_meter_telemetry_readings(
     return list(reversed(rows))
 
 
-# ── Feature Engineering Inspection ─────────────────────────────────────────
+# Feature Engineering Inspection
 
 
 @router.get("/ml/features/{meter_id}", response_model=schemas.FeatureMatrixSummaryView)
@@ -637,7 +649,10 @@ def inspect_feature_matrix(
         .order_by(models.TelemetryReading.recorded_at.asc())
         .all()
     )
-    df, total_raw, interpolated = ml_engine.build_hourly_feature_frame(readings)
+    try:
+        df, total_raw, interpolated = ml_engine.build_hourly_feature_frame(readings)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     if df.empty:
         return schemas.FeatureMatrixSummaryView(
             meter_id=meter.id,
@@ -681,7 +696,7 @@ def inspect_feature_matrix(
     )
 
 
-# ── Short-Term Load Forecasting (STLF) & Model Registry ────────────────────
+# Short-Term Load Forecasting (STLF) & Model Registry
 
 
 @router.post("/forecasts/train/{meter_id}", response_model=schemas.ForecastSeriesResponse)
@@ -806,19 +821,25 @@ def generate_meter_forecast(
         .order_by(models.TelemetryReading.recorded_at.asc())
         .all()
     )
-    df, _, _ = ml_engine.build_hourly_feature_frame(readings)
+    try:
+        df, _, _ = ml_engine.build_hourly_feature_frame(readings)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     if df.empty:
         raise HTTPException(status_code=422, detail="No telemetry readings available for forecasting.")
 
     slabs = _ensure_org_slabs(db, context.organization)
-    forecast_points = ml_engine.generate_forecasts_from_artifact(
-        df=df,
-        artifact_path=prod_model.artifact_path,
-        residual_std=prod_model.residual_std,
-        horizon_hours=horizon_hours,
-        slabs=slabs,
-        fallback_rate=context.organization.effective_tariff_rate,
-    )
+    try:
+        forecast_points = ml_engine.generate_forecasts_from_artifact(
+            df=df,
+            artifact_path=prod_model.artifact_path,
+            residual_std=prod_model.residual_std,
+            horizon_hours=horizon_hours,
+            slabs=slabs,
+            fallback_rate=context.organization.effective_tariff_rate,
+        )
+    except FileNotFoundError:
+        return train_stlf_models(meter_id=meter.id, horizon_hours=horizon_hours, context=context, db=db)
     db.query(models.LoadForecast).filter(
         models.LoadForecast.organization_id == context.organization.id,
         models.LoadForecast.meter_id == meter.id,
@@ -935,7 +956,7 @@ def get_meter_forecasts(
     )
 
 
-# ── Hybrid Anomaly Detection & Thesis Benchmark ────────────────────────────
+# Hybrid Anomaly Detection & Evaluation Benchmark
 
 
 @router.get("/anomalies/", response_model=List[schemas.AnomalyAlertView])
@@ -1059,7 +1080,7 @@ def run_anomaly_benchmark(
     return schemas.AnomalyBenchmarkResult(meter_id=meter.id, meter_code=meter.meter_code, **metrics)
 
 
-# ── Time-of-Use (ToU) Tariff Slabs & Optimization ──────────────────────────
+# Time-of-Use (ToU) Tariff Slabs & Optimization
 
 
 @router.get("/tariffs/slabs/", response_model=List[schemas.TariffSlabView])
@@ -1150,7 +1171,7 @@ def get_tariff_projection(
     )
 
 
-# ── Downloadable Energy Audit Reports (PDF & CSV) ──────────────────────────
+# Downloadable Energy Audit Reports (PDF & CSV)
 
 
 @router.get("/reports/audit.pdf")
@@ -1166,7 +1187,12 @@ def download_audit_pdf(
         .order_by(models.SmartMeter.created_at.asc())
         .all()
     )
-    selected_meter = next((m for m in meters if m.id == meter_id), meters[0] if meters else None)
+    if meter_id is not None:
+        selected_meter = next((m for m in meters if m.id == meter_id), None)
+        if not selected_meter:
+            raise HTTPException(status_code=404, detail="Smart meter not found in this organization.")
+    else:
+        selected_meter = meters[0] if meters else None
 
     models_q = db.query(models.MLModel).filter(
         models.MLModel.organization_id == org.id,
@@ -1236,6 +1262,10 @@ def download_audit_csv(
     forecasts_q = db.query(models.LoadForecast).filter(models.LoadForecast.organization_id == org.id)
     anomalies_q = db.query(models.AnomalyAlert).filter(models.AnomalyAlert.organization_id == org.id)
     if meter_id is not None:
+        selected_meter = next((m for m in meters if m.id == meter_id), None)
+        if not selected_meter:
+            raise HTTPException(status_code=404, detail="Smart meter not found in this organization.")
+        meters = [selected_meter]
         forecasts_q = forecasts_q.filter(models.LoadForecast.meter_id == meter_id)
         anomalies_q = anomalies_q.filter(models.AnomalyAlert.meter_id == meter_id)
 

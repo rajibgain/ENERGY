@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, Building2, Check, ChevronRight, Clock3, Edit3, FileImage, FileText, MapPin, Plus, UploadCloud, X, Zap } from 'lucide-react';
-import { fetchSiteSchematic } from '../services/api';
+import { errorMessage, fetchSiteSchematic } from '../services/api';
 import { roomEstimate } from '../utils/energyModel';
 
 const LocationPinPicker = lazy(() => import('./LocationPinPicker'));
@@ -68,6 +68,7 @@ export default function PortfolioMap({
   const [uploadBusy, setUploadBusy] = useState(false);
   const [schematicPreview, setSchematicPreview] = useState(null);
   const [schematicError, setSchematicError] = useState(null);
+  const [confirmClearSiteId, setConfirmClearSiteId] = useState(null);
   const [locationError, setLocationError] = useState('');
   const [movingRoomId, setMovingRoomId] = useState(null);
   const fileInput = useRef(null);
@@ -88,6 +89,15 @@ export default function PortfolioMap({
   }, [siteRooms]);
 
   useEffect(() => {
+    if (!siteModal) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape' && !siteBusy) setSiteModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [siteModal, siteBusy]);
+
+  useEffect(() => {
     let active = true;
     let objectUrl = '';
     if (!selectedSite?.has_schematic) return () => { active = false; };
@@ -103,7 +113,7 @@ export default function PortfolioMap({
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [selectedSite?.id, selectedSite?.has_schematic, selectedSite?.schematic_data_url]);
+  }, [selectedSite?.id, selectedSite?.has_schematic, selectedSite?.schematic_data_url, selectedSite?.schematic_filename]);
 
   const openSiteModal = (site = null) => {
     setEditingSite(site);
@@ -158,7 +168,7 @@ export default function PortfolioMap({
       setSelectedSiteId(saved.id);
       setSiteModal(false);
     } catch (error) {
-      setSiteError(error?.response?.data?.detail || error.message || 'Could not save this location.');
+      setSiteError(errorMessage(error, error?.message || 'Could not save this location.'));
     } finally {
       setSiteBusy(false);
     }
@@ -179,8 +189,9 @@ export default function PortfolioMap({
     setUploadBusy(true);
     try {
       await onUploadSchematic(selectedSite.id, file);
+      setConfirmClearSiteId(null);
     } catch (error) {
-      setSchematicError({ siteId: selectedSite.id, message: error?.response?.data?.detail || error.message || 'Could not upload this schematic.' });
+      setSchematicError({ siteId: selectedSite.id, message: errorMessage(error, error?.message || 'Could not upload this schematic.') });
     } finally {
       setUploadBusy(false);
       if (fileInput.current) fileInput.current.value = '';
@@ -193,8 +204,9 @@ export default function PortfolioMap({
     setSchematicError(null);
     try {
       await onClearSchematic(selectedSite.id);
+      setConfirmClearSiteId(null);
     } catch (error) {
-      setSchematicError({ siteId: selectedSite.id, message: error?.response?.data?.detail || 'Could not remove this schematic.' });
+      setSchematicError({ siteId: selectedSite.id, message: errorMessage(error, 'Could not remove this schematic.') });
     } finally {
       setUploadBusy(false);
     }
@@ -206,7 +218,7 @@ export default function PortfolioMap({
     try {
       await onMoveRoom(room.id, Number(value));
     } catch (error) {
-      setLocationError(error?.response?.data?.detail || 'Could not move this room.');
+      setLocationError(errorMessage(error, 'Could not move this room.'));
     } finally {
       setMovingRoomId(null);
     }
@@ -251,7 +263,7 @@ export default function PortfolioMap({
 
           <div className="ss-map-card ss-card">
             <div className="ss-map-card-head"><div><span>LOCATION MAP</span><strong>{selectedSite?.name || 'Add your first location'}</strong></div>{selectedSite && hasCoordinates && <a href={`https://www.openstreetmap.org/?mlat=${selectedSite.latitude}&mlon=${selectedSite.longitude}#map=15/${selectedSite.latitude}/${selectedSite.longitude}`} target="_blank" rel="noreferrer">Open map <ArrowUpRight size={13} /></a>}</div>
-            {hasCoordinates ? <iframe className="ss-location-map" title={`Map showing ${selectedSite.name}`} src={mapUrl(selectedSite)} loading="lazy" referrerPolicy="no-referrer" /> : <div className="ss-map-empty"><span className="ss-map-orbit"><MapPin size={21} /></span><strong>{selectedSite ? 'Pin this location on the map' : 'Your organization map starts here'}</strong><span>{selectedSite ? 'Choose the site on the map or paste a Google Maps link.' : 'Add a location, then mark its spot on the map.'}</span>{canManage && <button className="ss-text-action" onClick={() => openSiteModal(selectedSite)}>{selectedSite ? 'Choose a map pin' : 'Add a location'} <ChevronRight size={14} /></button>}</div>}
+            {hasCoordinates ? <iframe className="ss-location-map" title={`Map showing ${selectedSite.name}`} src={mapUrl(selectedSite)} loading="lazy" /> : <div className="ss-map-empty"><span className="ss-map-orbit"><MapPin size={21} /></span><strong>{selectedSite ? 'Pin this location on the map' : 'Your organization map starts here'}</strong><span>{selectedSite ? 'Choose the site on the map or paste a Google Maps link.' : 'Add a location, then mark its spot on the map.'}</span>{canManage && <button className="ss-text-action" onClick={() => openSiteModal(selectedSite)}>{selectedSite ? 'Choose a map pin' : 'Add a location'} <ChevronRight size={14} /></button>}</div>}
             <div className="ss-map-attribution">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a></div>
           </div>
         </div>
@@ -265,7 +277,19 @@ export default function PortfolioMap({
           {currentSchematicError && <div className="ss-schematic-error" role="status">{currentSchematicError}</div>}
           <div className="ss-building-view-grid">
             <div className="ss-schematic-card ss-card">
-              <div className="ss-schematic-card-head"><span><FileImage size={14} /> FLOOR PLAN (OPTIONAL)</span>{selectedSite.has_schematic && canManage && <button onClick={clearSchematic} disabled={uploadBusy} aria-label="Remove floor plan" title="Remove floor plan"><X size={14} /></button>}</div>
+              <div className="ss-schematic-card-head">
+                <span><FileImage size={14} /> FLOOR PLAN (OPTIONAL)</span>
+                {selectedSite.has_schematic && canManage && (
+                  confirmClearSiteId === selectedSite.id ? (
+                    <div className="ss-inline-confirm">
+                      <button type="button" className="ss-inline-confirm-danger" onClick={clearSchematic} disabled={uploadBusy}>Remove</button>
+                      <button type="button" className="ss-inline-confirm-cancel" onClick={() => setConfirmClearSiteId(null)} disabled={uploadBusy}>Keep</button>
+                    </div>
+                  ) : (
+                    <button type="button" onClick={() => setConfirmClearSiteId(selectedSite.id)} disabled={uploadBusy} aria-label="Remove floor plan" title="Remove floor plan"><X size={14} /></button>
+                  )
+                )}
+              </div>
               {selectedSite.has_schematic ? currentSchematicError ? <div className="ss-schematic-empty"><FileText size={20} /><span>{currentSchematicError}</span></div> : !currentSchematicPreview ? <div className="ss-schematic-empty"><span className="ss-spin"><UploadCloud size={18} /></span><span>Loading saved floor plan…</span></div> : isPdf ? <iframe className="ss-schematic-pdf" src={currentSchematicPreview} title={`${selectedSite.name} floor plan`} /> : <img className="ss-schematic-image" src={currentSchematicPreview} alt={`${selectedSite.name} floor plan`} /> : <div className="ss-schematic-empty"><span className="ss-schematic-symbol"><Building2 size={21} /></span><strong>Rooms work fine without a floor plan.</strong><span>Optional: upload a PNG, JPG, WEBP or PDF floor plan if you want to see it beside your rooms.</span>{canManage && <button className="ss-text-action" onClick={() => fileInput.current?.click()}>Upload a floor plan <UploadCloud size={13} /></button>}</div>}
               {selectedSite.has_schematic && <div className="ss-schematic-filename"><FileText size={12} />{selectedSite.schematic_filename || 'Building schematic'}<span>PRIVATE TO THIS ORGANIZATION</span></div>}
             </div>
@@ -283,7 +307,7 @@ export default function PortfolioMap({
                     {canManage && sites.length > 1 && <label className="ss-room-move">Location<select value={room.site_id ?? ''} disabled={movingRoomId === room.id} onChange={(event) => changeRoomSite(room, event.target.value)} aria-label={`Location for ${room.name}`}>{sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}</select></label>}
                   </article>;
                 })}</div>
-              </section>) : <div className="ss-block-empty ss-card"><Building2 size={20} /><strong>No rooms are assigned here yet.</strong><span>Move a room from another location or add room records through the workspace API.</span></div>}
+              </section>) : <div className="ss-block-empty ss-card"><Building2 size={20} /><strong>No rooms are assigned here yet.</strong><span>Move a room from another location or add a room in the Energy Breakdown section below.</span></div>}
             </div>
           </div>
         </div>}

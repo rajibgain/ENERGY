@@ -13,6 +13,12 @@ const loadFactor = (appliance) => Math.min(1, Math.max(0.05, Number(appliance.lo
 const money = (value) => `₹${Math.round(value).toLocaleString('en-IN')}`;
 const fixed = (value, digits = 1) => Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: digits, minimumFractionDigits: digits });
 
+const clampNumber = (raw, min, max, fallback) => {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || String(raw).trim() === '') return fallback;
+  return Math.min(max, Math.max(min, num));
+};
+
 function ScenarioField({ label, value, min, max, step = 1, unit, onChange, hint }) {
   return <label className="ss-scenario-control">
     <span><strong>{label}</strong><output>{value}{unit}</output></span>
@@ -24,10 +30,12 @@ function ScenarioField({ label, value, min, max, step = 1, unit, onChange, hint 
 function WhatIfCalculator({ rooms, organization }) {
   const [cutHours, setCutHours] = useState(0);
   const [lightingReduction, setLightingReduction] = useState(50);
-  const [currentSetpoint, setCurrentSetpoint] = useState(24);
-  const [proposedSetpoint, setProposedSetpoint] = useState(26);
+  const [currentSetpointInput, setCurrentSetpointInput] = useState('24');
+  const [proposedSetpointInput, setProposedSetpointInput] = useState('26');
   const [coolingSavingPerDegree, setCoolingSavingPerDegree] = useState(2);
   const [investment, setInvestment] = useState('');
+  const currentSetpoint = clampNumber(currentSetpointInput, 16, 32, 24);
+  const proposedSetpoint = clampNumber(proposedSetpointInput, 16, 32, 26);
   const operatingHours = Math.max(0, Number(organization.operatingHours || 0));
   const maxCut = Math.max(0.5, Math.min(4, operatingHours));
   const summary = useMemo(() => {
@@ -91,11 +99,39 @@ function WhatIfCalculator({ rooms, organization }) {
       <ScenarioField label="Turn rooms off earlier (hours per day)" value={cutHours} min={0} max={maxCut} step={0.5} unit=" h" onChange={setCutHours} hint="Capped at each room's current scheduled hours." />
       <ScenarioField label="Lighting power saved by switching to LEDs" value={lightingReduction} min={0} max={80} unit="%" onChange={setLightingReduction} hint={`Matches ${summary.lightCount} light item${summary.lightCount === 1 ? '' : 's'} in your rooms.`} />
       <div className="ss-setpoint-controls">
-        <label className="ss-scenario-number"><span>Current AC temperature</span><div><input type="number" min="16" max="32" step="0.5" value={currentSetpoint} onChange={(event) => setCurrentSetpoint(Number(event.target.value))} /><b>°C</b></div></label>
-        <label className="ss-scenario-number"><span>Higher AC temperature</span><div><input type="number" min="16" max="32" step="0.5" value={proposedSetpoint} onChange={(event) => setProposedSetpoint(Number(event.target.value))} /><b>°C</b></div></label>
+        <label className="ss-scenario-number">
+          <span>Current AC temperature</span>
+          <div>
+            <input
+              type="number"
+              min="16"
+              max="32"
+              step="0.5"
+              value={currentSetpointInput}
+              onChange={(event) => setCurrentSetpointInput(event.target.value)}
+              onBlur={() => setCurrentSetpointInput(String(currentSetpoint))}
+            />
+            <b>°C</b>
+          </div>
+        </label>
+        <label className="ss-scenario-number">
+          <span>Higher AC temperature</span>
+          <div>
+            <input
+              type="number"
+              min="16"
+              max="32"
+              step="0.5"
+              value={proposedSetpointInput}
+              onChange={(event) => setProposedSetpointInput(event.target.value)}
+              onBlur={() => setProposedSetpointInput(String(proposedSetpoint))}
+            />
+            <b>°C</b>
+          </div>
+        </label>
       </div>
       <ScenarioField label="AC power saved per 1°C warmer" value={coolingSavingPerDegree} min={0} max={10} step={0.5} unit="%/°C" onChange={setCoolingSavingPerDegree} hint={`Matches ${summary.coolingCount} AC/cooling item${summary.coolingCount === 1 ? '' : 's'} in your rooms.`} />
-      <label className="ss-scenario-number ss-investment-field"><span>Estimated upgrade cost <small>(optional)</small></span><div><b>₹</b><input type="number" min="0" step="1000" value={investment} onChange={(event) => setInvestment(event.target.value)} placeholder="Enter cost" /></div></label>
+      <label className="ss-scenario-number ss-investment-field"><span>Estimated upgrade cost <small>(optional)</small></span><div><b>₹</b><input type="number" min="0" step="1000" value={investment} onChange={(event) => setInvestment(event.target.value)} onBlur={() => { if (investment !== '' && Number(investment) < 0) setInvestment('0'); }} placeholder="Enter cost" /></div></label>
     </div>
 
     <div className="ss-scenario-results">
@@ -109,10 +145,13 @@ function WhatIfCalculator({ rooms, organization }) {
 
 function SolarEstimator({ organization }) {
   const [roofArea, setRoofArea] = useState('');
-  const [usablePercent, setUsablePercent] = useState(70);
-  const [areaPerKwp, setAreaPerKwp] = useState(9.3);
-  const [dailyYield, setDailyYield] = useState(4.75);
+  const [usablePercentInput, setUsablePercentInput] = useState('70');
+  const [areaPerKwpInput, setAreaPerKwpInput] = useState('9.3');
+  const [dailyYieldInput, setDailyYieldInput] = useState('4.75');
   const [quotePerKwp, setQuotePerKwp] = useState('');
+  const usablePercent = clampNumber(usablePercentInput, 1, 100, 70);
+  const areaPerKwp = clampNumber(areaPerKwpInput, 1, 100, 9.3);
+  const dailyYield = clampNumber(dailyYieldInput, 4.5, 5, 4.75);
   const estimates = useMemo(() => {
     const totalArea = Math.max(0, Number(roofArea || 0));
     const systemSize = areaPerKwp > 0 ? totalArea * usablePercent / 100 / areaPerKwp : 0;
@@ -138,11 +177,11 @@ function SolarEstimator({ organization }) {
     </div>
     <p className="ss-scenario-copy">Quick estimate of how much solar electricity your roof could generate and save each month.</p>
     <div className="ss-solar-inputs">
-      <label className="ss-scenario-number"><span>Total roof area</span><div><input type="number" min="0" step="1" value={roofArea} onChange={(event) => setRoofArea(event.target.value)} placeholder="e.g. 250" /><b>m²</b></div></label>
-      <label className="ss-scenario-number"><span>Sun-ready roof space</span><div><input type="number" min="1" max="100" step="1" value={usablePercent} onChange={(event) => setUsablePercent(Math.min(100, Math.max(1, Number(event.target.value))))} /><b>%</b></div></label>
-      <label className="ss-scenario-number"><span>Space per 1 kW solar</span><div><input type="number" min="1" max="100" step="0.1" value={areaPerKwp} onChange={(event) => setAreaPerKwp(Number(event.target.value))} /><b>m²</b></div></label>
-      <label className="ss-scenario-number"><span>Daily sunlight output</span><div><input type="number" min="4.5" max="5" step="0.05" value={dailyYield} onChange={(event) => setDailyYield(Math.min(5, Math.max(4.5, Number(event.target.value))))} /><b>units/kW/day</b></div></label>
-      <label className="ss-scenario-number ss-investment-field"><span>Installer price <small>(optional)</small></span><div><b>₹/kW</b><input type="number" min="0" step="1000" value={quotePerKwp} onChange={(event) => setQuotePerKwp(event.target.value)} placeholder="Enter a quote" /></div></label>
+      <label className="ss-scenario-number"><span>Total roof area</span><div><input type="number" min="0" step="1" value={roofArea} onChange={(event) => setRoofArea(event.target.value)} onBlur={() => { if (roofArea !== '' && Number(roofArea) < 0) setRoofArea('0'); }} placeholder="e.g. 250" /><b>m²</b></div></label>
+      <label className="ss-scenario-number"><span>Sun-ready roof space</span><div><input type="number" min="1" max="100" step="1" value={usablePercentInput} onChange={(event) => setUsablePercentInput(event.target.value)} onBlur={() => setUsablePercentInput(String(usablePercent))} /><b>%</b></div></label>
+      <label className="ss-scenario-number"><span>Space per 1 kW solar</span><div><input type="number" min="1" max="100" step="0.1" value={areaPerKwpInput} onChange={(event) => setAreaPerKwpInput(event.target.value)} onBlur={() => setAreaPerKwpInput(String(areaPerKwp))} /><b>m²</b></div></label>
+      <label className="ss-scenario-number"><span>Daily sunlight output</span><div><input type="number" min="4.5" max="5" step="0.05" value={dailyYieldInput} onChange={(event) => setDailyYieldInput(event.target.value)} onBlur={() => setDailyYieldInput(String(dailyYield))} /><b>units/kW/day</b></div></label>
+      <label className="ss-scenario-number ss-investment-field"><span>Installer price <small>(optional)</small></span><div><b>₹/kW</b><input type="number" min="0" step="1000" value={quotePerKwp} onChange={(event) => setQuotePerKwp(event.target.value)} onBlur={() => { if (quotePerKwp !== '' && Number(quotePerKwp) < 0) setQuotePerKwp('0'); }} placeholder="Enter a quote" /></div></label>
     </div>
     <div className="ss-solar-results">
       <div><span>Recommended solar size</span><strong>{hasRoofInput ? <>{fixed(estimates.systemSize, 2)} <small>kW</small></> : '—'}</strong></div>

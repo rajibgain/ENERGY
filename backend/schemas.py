@@ -1,4 +1,4 @@
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timezone
 import math
 from typing import Literal, Optional
 from urllib.parse import urlsplit
@@ -7,10 +7,29 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 
 Role = Literal["owner", "admin", "manager", "staff"]
-_VALID_SCHEDULE_DAYS = {
-    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
-    "everyday", "daily", "all days",
+_CANONICAL_SCHEDULE_DAYS = {
+    "monday": "Monday",
+    "tuesday": "Tuesday",
+    "wednesday": "Wednesday",
+    "thursday": "Thursday",
+    "friday": "Friday",
+    "saturday": "Saturday",
+    "sunday": "Sunday",
+    "everyday": "Everyday",
+    "daily": "Daily",
+    "all days": "All days",
 }
+
+
+def canonical_schedule_day(value: str) -> str:
+    cleaned = str(value or "").strip()
+    return _CANONICAL_SCHEDULE_DAYS.get(cleaned.lower(), cleaned)
+
+
+def _ensure_utc(value: Optional[datetime]) -> Optional[datetime]:
+    if value is None:
+        return None
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
 def _strip_non_empty(value: Optional[str], field_label: str, min_length: int = 1) -> Optional[str]:
@@ -81,6 +100,11 @@ class OrganizationUpdate(BaseModel):
     @classmethod
     def org_update_text_not_blank(cls, value, info):
         return _strip_non_empty(value, info.field_name.replace("_", " ").title(), min_length=2)
+
+    @field_validator("tariff_rate", "peak_tariff_rate", "offpeak_tariff_rate", "carbon_factor", "operating_hours")
+    @classmethod
+    def org_update_floats_finite(cls, value, info):
+        return _require_finite(value, info.field_name.replace("_", " ").title())
 
     @field_validator("payment_portal_url")
     @classmethod
@@ -156,6 +180,11 @@ class GoogleRegisterRequest(GoogleLoginRequest):
     organization_name: str = Field(min_length=2, max_length=120)
     organization_type: str = Field(default="Other", min_length=2, max_length=60)
     state: str = Field(default="Maharashtra", min_length=2, max_length=80)
+
+    @field_validator("organization_name", "organization_type", "state")
+    @classmethod
+    def google_org_text_not_blank(cls, value, info):
+        return _strip_non_empty(value, info.field_name.replace("_", " ").title(), min_length=2)
 
 
 class AdvisorHistoryMessage(BaseModel):
@@ -312,9 +341,10 @@ class ScheduleBase(BaseModel):
     @classmethod
     def valid_day_label(cls, value):
         cleaned = _strip_non_empty(value, "Day of week", min_length=2)
-        if cleaned.lower() not in _VALID_SCHEDULE_DAYS:
+        canonical = _CANONICAL_SCHEDULE_DAYS.get(cleaned.lower())
+        if not canonical:
             raise ValueError("Day of week must be a weekday (Monday–Sunday) or Everyday/Daily.")
-        return cleaned
+        return canonical
 
     @model_validator(mode="after")
     def non_zero_schedule_duration(self):
@@ -440,7 +470,7 @@ class BillView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-# ── Meter Readings ──────────────────────────────────────────────────────────
+# Meter Readings
 
 
 class MeterReadingView(BaseModel):
@@ -477,7 +507,7 @@ class ModeledVsMeasuredSummary(BaseModel):
     net_gap_kwh: float
 
 
-# ── Audit Tasks ──────────────────────────────────────────────────────────
+# Audit Tasks
 
 
 class AuditTaskCreate(BaseModel):
@@ -538,7 +568,7 @@ class AuditTaskView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-# ── Analytics, Forecasting & Benchmarks ───────────────────────────────────
+# Analytics, Forecasting & Benchmarks
 
 
 class BillTrendItem(BaseModel):
@@ -581,7 +611,7 @@ class BenchmarkComparisonView(BaseModel):
     benchmark_year: int
 
 
-# ── Smart Grid Telemetry, STLF Forecasting, Hybrid Anomalies & ToU Slabs ──
+# Smart Grid Telemetry, STLF Forecasting, Hybrid Anomalies & ToU Slabs
 
 
 MeterType = Literal["main_incomer", "hvac", "lighting", "lab_equipment"]
@@ -681,6 +711,11 @@ class TelemetryReadingView(BaseModel):
     is_interpolated: bool
     source: str
 
+    @field_validator("recorded_at")
+    @classmethod
+    def recorded_at_utc(cls, value):
+        return _ensure_utc(value)
+
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -743,6 +778,11 @@ class MLModelView(BaseModel):
     residual_std: float
     is_production: bool
 
+    @field_validator("trained_at")
+    @classmethod
+    def trained_at_utc(cls, value):
+        return _ensure_utc(value)
+
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -754,6 +794,11 @@ class LoadForecastPointView(BaseModel):
     upper_bound_kw: float
     tariff_rate: float
     projected_cost: float
+
+    @field_validator("target_timestamp")
+    @classmethod
+    def target_ts_utc(cls, value):
+        return _ensure_utc(value)
 
 
 class ForecastSeriesResponse(BaseModel):
@@ -783,6 +828,11 @@ class AnomalyAlertView(BaseModel):
     status: AnomalyStatus
     resolution_note: Optional[str] = None
     resolved_at: Optional[datetime] = None
+
+    @field_validator("detected_at", "resolved_at")
+    @classmethod
+    def alert_timestamps_utc(cls, value):
+        return _ensure_utc(value)
 
     model_config = ConfigDict(from_attributes=True)
 

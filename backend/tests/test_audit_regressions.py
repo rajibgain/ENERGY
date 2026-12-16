@@ -217,3 +217,156 @@ def test_campus_dashboard_does_not_truncate_over_100_rooms(auth_client, db_sessi
     assert dash["total_rooms_analyzed"] == 105
     # 105 rooms * 1 kW * 8 operating hours = 840.0 kWh
     assert dash["campus_wasted_energy_kwh"] == 840.0
+
+
+def test_patch_explicit_null_returns_422_instead_of_500(auth_client):
+    room = auth_client.post(
+        "/api/v1/rooms/",
+        json={"name": "Null Patch Room", "block": "Block A", "zone_type": "office"},
+    ).json()
+    assert auth_client.patch(f"/api/v1/rooms/{room['id']}/", json={"name": None}).status_code == 422
+
+    task = auth_client.post("/api/v1/tasks/", json={"title": "Check AC filter"}).json()
+    assert auth_client.patch(f"/api/v1/tasks/{task['id']}", json={"title": None}).status_code == 422
+
+    meter = auth_client.post(
+        "/api/v1/meters/",
+        json={"meter_code": "MTR-NULL-01", "zone_name": "Block A", "meter_type": "main_incomer", "rated_capacity_kw": 25.0},
+    ).json()
+    assert auth_client.patch(f"/api/v1/meters/{meter['id']}", json={"zone_name": None}).status_code == 422
+
+
+def test_schedule_case_normalization_and_list_invitations(auth_client):
+    room = auth_client.post("/api/v1/rooms/", json={"name": "Case Room", "block": "Block B"}).json()
+    first = auth_client.post(
+        f"/api/v1/rooms/{room['id']}/schedules/",
+        json={"day_of_week": "monday", "start_time": "09:00", "end_time": "11:00"},
+    )
+    assert first.status_code in (200, 201)
+    assert first.json()["day_of_week"] == "Monday"
+
+    dup = auth_client.post(
+        f"/api/v1/rooms/{room['id']}/schedules/",
+        json={"day_of_week": "Monday", "start_time": "09:00", "end_time": "11:00"},
+    )
+    assert dup.status_code in (200, 201)
+    assert dup.json()["id"] == first.json()["id"]
+
+    inv = auth_client.post("/api/v1/auth/invitations", json={"email": "invitee@example.test", "role": "staff"})
+    assert inv.status_code == 201
+    listed = auth_client.get("/api/v1/auth/invitations")
+    assert listed.status_code == 200
+    assert len(listed.json()) >= 1
+
+
+def test_csv_edge_cases_and_subhourly_kwh_accuracy(make_authenticated_client):
+    client, _, _ = make_authenticated_client("csv.edge@test.org", "CSV Edge Org", role="owner")
+    # Short meter CSV row with blank interval column should not crash with 500
+    meter_csv = "timestamp,kwh,room_name,interval_minutes\n2026-10-01 09:00,12.5,\n"
+    up_meter = client.post(
+        "/api/v1/meter-data/upload/",
+        files={"file": ("short.csv", meter_csv.encode("utf-8"), "text/csv")},
+    )
+    assert up_meter.status_code == 200
+    assert up_meter.json()["imported_count"] == 1
+
+    sm = client.post(
+        "/api/v1/meters/",
+        json={"meter_code": "MTR-SUB-01", "zone_name": "Subhourly Zone", "meter_type": "hvac", "rated_capacity_kw": 30.0},
+    ).json()
+
+    # NUL byte in telemetry CSV returns 422 cleanly instead of 500
+    bad_tel = b"timestamp,active_power_kw\n2026-10-01T00:00:00Z,\x0010.0\n"
+    assert client.post(
+        f"/api/v1/telemetry/upload-csv?meter_id={sm['id']}",
+        files={"file": ("nul.csv", bad_tel, "text/csv")},
+    ).status_code == 422
+
+    # Span > 366 days is rejected with 422 instead of unbounded interpolation
+    wide_csv = (
+        "timestamp,active_power_kw\n"
+        "2020-01-01T00:00:00Z,10.0\n"
+        "2026-01-01T00:00:00Z,12.0\n"
+    ).encode("utf-8")
+    assert client.post(
+        f"/api/v1/telemetry/upload-csv?meter_id={sm['id']}",
+        files={"file": ("wide.csv", wide_csv, "text/csv")},
+    ).status_code == 422
+
+    # Four 15-min readings at 10 kW must aggregate to 10 kWh for that hour, not 40 kWh
+    subhourly_csv = (
+        "timestamp,active_power_kw\n"
+        "2026-10-01T09:00:00Z,10.0\n"
+        "2026-10-01T09:15:00Z,10.0\n"
+        "2026-10-01T09:30:00Z,10.0\n"
+        "2026-10-01T09:45:00Z,10.0\n"
+    ).encode("utf-8")
+    sub_res = client.post(
+        f"/api/v1/telemetry/upload-csv?meter_id={sm['id']}",
+        files={"file": ("sub.csv", subhourly_csv, "text/csv")},
+    )
+    assert sub_res.status_code == 200
+    readings = client.get(f"/api/v1/telemetry/readings/{sm['id']}").json()
+    assert len(readings) == 1
+    assert readings[0]["active_power_kw"] == 10.0
+    assert readings[0]["kwh_energy"] == 10.0
+
+    # Explicit unknown meter_id in audit PDF and CSV returns 404
+    assert client.get("/api/v1/reports/audit.pdf?meter_id=999999").status_code == 404
+    assert client.get("/api/v1/reports/audit.csv?meter_id=999999").status_code == 404
+
+
+def test_nonfinite_json_and_inverted_task_readings_return_422(make_authenticated_client):
+    client_a, _, _ = make_authenticated_client("regress.a@test.org", "Regress A", role="owner")
+    client_b, _, _ = make_authenticated_client("regress.b@test.org", "Regress B", role="owner")
+
+    # Non-finite JSON floats must return 422 rather than crashing FastAPI validation encoder with 500
+    assert (
+        client_a.post(
+            "/api/v1/sites/",
+            content='{"name": "Pin", "latitude": NaN, "longitude": 77.0}',
+            headers={"Content-Type": "application/json"},
+        ).status_code
+        == 422
+    )
+    assert (
+        client_a.patch(
+            "/api/v1/auth/organization",
+            content='{"tariff_rate": Infinity}',
+            headers={"Content-Type": "application/json"},
+        ).status_code
+        == 422
+    )
+
+    # Task verification rejects after_reading_kwh > before_reading_kwh (both together and sequentially)
+    task = client_a.post("/api/v1/tasks/", json={"title": "Verify Pump"}).json()
+    assert (
+        client_a.patch(
+            f"/api/v1/tasks/{task['id']}",
+            json={"before_reading_kwh": 100.0, "after_reading_kwh": 140.0},
+        ).status_code
+        == 422
+    )
+    assert (
+        client_a.patch(
+            f"/api/v1/tasks/{task['id']}",
+            json={"before_reading_kwh": 100.0, "after_reading_kwh": 60.0},
+        ).status_code
+        == 200
+    )
+    assert (
+        client_a.patch(
+            f"/api/v1/tasks/{task['id']}",
+            json={"after_reading_kwh": 120.0},
+        ).status_code
+        == 422
+    )
+
+    # Cross-org audit.csv meter_id filter must return 404
+    meter_res = client_b.post(
+        "/api/v1/meters/",
+        json={"meter_code": "MTR-ISO-CSV", "zone_name": "Zone Beta", "meter_type": "hvac", "rated_capacity_kw": 20.0},
+    )
+    assert meter_res.status_code == 201
+    meter_b = meter_res.json()
+    assert client_a.get(f"/api/v1/reports/audit.csv?meter_id={meter_b['id']}").status_code == 404
