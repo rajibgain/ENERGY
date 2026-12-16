@@ -2,8 +2,8 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity, ArrowDownRight, ArrowRight, ArrowUpRight, Award, BookOpen, Building2, Check,
   CheckCircle2, ChevronDown, ChevronRight, CircleDollarSign, CircleHelp,
-  Clock3, CreditCard, Download, ExternalLink, FileDown, FileText, Leaf,
-  MapPin, Mail, MoreHorizontal, Plus, RefreshCw, Search, ShieldCheck, Sun,
+  Clock3, Cpu, CreditCard, Download, ExternalLink, FileDown, FileText, Gauge, Leaf,
+  MapPin, Mail, MoreHorizontal, Plus, RefreshCw, Search, ShieldCheck, Sliders, Sun,
   Trash2, UploadCloud, X, Zap, Users, LogOut, Copy, UserPlus,
 } from 'lucide-react';
 import { archiveBillRecord, createBillRecord, createInvitation, dispatchAlerts, errorMessage, fetchInvitations, fetchMembers, fetchRoomAnalysis, recordBillPayment, revokeInvitation, suspendMember, updateMember, uploadScheduleCSV } from '../services/api';
@@ -22,16 +22,16 @@ import OnboardingTutorial from './OnboardingTutorial';
 const ZoneBenchmarkingModal = lazy(() => import('./ZoneBenchmarkingModal'));
 
 const NAV = [
-  { id: 'overview', label: 'Overview', number: '01' },
-  { id: 'locations', label: 'Buildings & Map', number: '02' },
-  { id: 'performance', label: 'Daily Power Plan', number: '03' },
-  { id: 'measured-analytics', label: 'Estimated vs Actual', number: '04' },
-  { id: 'smart-grid', label: 'Smart Meters & Alerts', number: '05' },
-  { id: 'tasks', label: 'Saving Tasks', number: '06' },
-  { id: 'simulator', label: 'Savings Calculator', number: '07' },
-  { id: 'zones', label: 'Rooms & Efficiency', number: '08' },
-  { id: 'imports', label: 'Upload Timetables', number: '09' },
-  { id: 'bills', label: 'Electricity Bills', number: '10' },
+  { id: 'overview', label: 'Overview', number: '01', icon: Gauge },
+  { id: 'locations', label: 'Buildings & Map', number: '02', icon: MapPin },
+  { id: 'performance', label: 'Daily Power Plan', number: '03', icon: Activity },
+  { id: 'measured-analytics', label: 'Estimated vs Actual', number: '04', icon: Zap },
+  { id: 'smart-grid', label: 'Smart Meters & Alerts', number: '05', icon: Cpu },
+  { id: 'tasks', label: 'Saving Tasks', number: '06', icon: CheckCircle2 },
+  { id: 'simulator', label: 'Savings Calculator', number: '07', icon: Sliders },
+  { id: 'zones', label: 'Rooms & Efficiency', number: '08', icon: Building2 },
+  { id: 'imports', label: 'Upload Timetables', number: '09', icon: UploadCloud },
+  { id: 'bills', label: 'Electricity Bills', number: '10', icon: CircleDollarSign },
 ];
 const MOBILE_PRIMARY_NAV = [
   { id: 'overview', label: 'Home', icon: Zap },
@@ -41,8 +41,14 @@ const MOBILE_PRIMARY_NAV = [
   { id: 'bills', label: 'Bills', icon: CircleDollarSign },
 ];
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-const ORGANIZATION_TYPES = ['Company', 'Commercial office', 'Education', 'Healthcare', 'Manufacturing', 'Retail', 'Hospitality', 'Logistics', 'Property portfolio', 'Public sector', 'Nonprofit', 'Other'];
+const ORGANIZATION_TYPES = ['Company', 'Office', 'Education', 'Healthcare', 'Manufacturing', 'Retail', 'Hospitality', 'Logistics', 'Property portfolio', 'Public sector', 'Nonprofit', 'Other'];
 let demoBillSequence = 0;
+let applianceRowSeq = 1;
+const makeApplianceRow = () => ({ _key: `app-${applianceRowSeq++}`, name: '', power_watts: '', load_factor: '1', standby_watts: '0' });
+const localIsoDate = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
 function number(value, digits = 1) {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed.toLocaleString('en-IN', { minimumFractionDigits: digits, maximumFractionDigits: digits }) : '—';
@@ -127,7 +133,7 @@ function ScheduleChart({ profile, mode, onModeChange }) {
                 const y = yFor(point.load);
                 return <circle key={point.hour} cx={x} cy={y} r={hover === index ? 5 : 2.6} className="ss-chart-point"><title>{String(index).padStart(2, '0')}:00 — {number(point.load, 1)} kW scheduled</title></circle>;
               })}
-              {[0, 6, 12, 18, 24].map((hour) => <text key={hour} x={chart.left + (hour / 24) * chart.width} y="218" textAnchor={hour === 0 ? 'start' : hour === 24 ? 'end' : 'middle'} className="ss-axis-label">{String(hour).padStart(2, '0')}:00</text>)}
+              {[0, 6, 12, 18, 24].map((hour) => <text key={hour} x={chart.left + (hour / 24) * chart.width} y="218" textAnchor={hour === 0 ? 'start' : hour === 24 ? 'end' : 'middle'} className="ss-axis-label" aria-hidden="true">{String(hour).padStart(2, '0')}:00</text>)}
               {hover != null && <line x1={chart.left + (hover / 24) * chart.width} x2={chart.left + (hover / 24) * chart.width} y1={chart.top} y2={chart.top + chart.height} className="ss-hover-line" />}
             </svg>
             {hover != null && <div className="ss-chart-readout"><span>{String(hover).padStart(2, '0')}:00</span><strong>{number(profile.points[hover].load, 2)} kW</strong><small>scheduled load</small></div>}
@@ -142,7 +148,7 @@ function ScheduleChart({ profile, mode, onModeChange }) {
 function Metric({ icon: Icon, label, value, unit, detail }) {
   return (
     <article className="ss-metric ss-card">
-      <div className="ss-metric-top"><span className="ss-metric-icon"><Icon size={16} strokeWidth={1.7} /></span><span className="ss-metric-label">{label}</span><MoreHorizontal size={16} className="ss-muted-icon" aria-hidden="true" /></div>
+      <div className="ss-metric-top"><span className="ss-metric-icon"><Icon size={16} strokeWidth={1.7} /></span><span className="ss-metric-label">{label}</span></div>
       <div className="ss-metric-value">{value}<span>{unit}</span></div>
       <p className="ss-metric-detail">{detail}</p>
     </article>
@@ -153,7 +159,7 @@ export default function EnergyWorkspace({
   dashboard, rooms, billRecords, setBillRecords, sites,
   onCreateRoom, onUpdateRoom, onDeleteRoom, onAddAppliance, onDeleteAppliance, onAddSchedule, onDeleteSchedule,
   onCreateSite, onUpdateSite, onUploadSchematic, onClearSchematic, onMoveRoom,
-  isOnline, isDemo, isNewSignup = false, refreshing, lastUpdated, dataError, onRefresh,
+  isOnline, isDemo, demoResetKey = 0, isNewSignup = false, refreshing, lastUpdated, dataError, onRefresh,
   organization, onOrganizationChange, user, role, onLogout,
   applianceTemplates = [], meterSummary = null, tasks = [], setTasks, billTrends = [], forecast = null
 }) {
@@ -173,6 +179,7 @@ export default function EnergyWorkspace({
   const [selectedRoomId, setSelectedRoomId] = useState(null);
   const selectedRoom = useMemo(() => rooms.find((room) => room.id === selectedRoomId) || null, [rooms, selectedRoomId]);
   const [drawerBusy, setDrawerBusy] = useState(false);
+  const [confirmDeleteRoom, setConfirmDeleteRoom] = useState(false);
   const [editingRoomMeta, setEditingRoomMeta] = useState(false);
   const [roomMetaDraft, setRoomMetaDraft] = useState({ name: '', block: '', zone_type: 'office', area_sqm: '50' });
   const [newAppliance, setNewAppliance] = useState({ name: '', power_watts: '', load_factor: '1', standby_watts: '0' });
@@ -188,11 +195,16 @@ export default function EnergyWorkspace({
   const [toast, setToast] = useState('');
   const [organizationModal, setOrganizationModal] = useState(false);
   const [organizationDraft, setOrganizationDraft] = useState(organization);
+  const [orgBusy, setOrgBusy] = useState(false);
+  const [orgError, setOrgError] = useState('');
   const [zoneModal, setZoneModal] = useState(false);
-  const [zoneDraft, setZoneDraft] = useState({ name: '', block: '', site_id: '', zone_type: 'office', area_sqm: '50', appliances: [{ name: '', power_watts: '', load_factor: '1', standby_watts: '0' }] });
+  const [zoneDraft, setZoneDraft] = useState(() => ({ name: '', block: '', site_id: '', zone_type: 'office', area_sqm: '50', appliances: [makeApplianceRow()] }));
   const [zoneBusy, setZoneBusy] = useState(false);
   const [zoneError, setZoneError] = useState('');
   const [billModal, setBillModal] = useState('');
+  const [billBusy, setBillBusy] = useState(false);
+  const [billModalError, setBillModalError] = useState('');
+  const [confirmArchiveBillId, setConfirmArchiveBillId] = useState(null);
   const [editingBill, setEditingBill] = useState(null);
   const [newBill, setNewBill] = useState({ biller: '', providerKey: '', customBiller: '', state: organization.state || 'Maharashtra', site: '', reference: '', amount: '', dueDate: '' });
   const [paymentReference, setPaymentReference] = useState('');
@@ -204,6 +216,7 @@ export default function EnergyWorkspace({
   const [teamLoading, setTeamLoading] = useState(false);
   const [teamMembers, setTeamMembers] = useState([]);
   const [teamInvitations, setTeamInvitations] = useState([]);
+  const [confirmRemoveMemberId, setConfirmRemoveMemberId] = useState(null);
   const [inviteDraft, setInviteDraft] = useState({ email: '', role: 'staff' });
   const [inviteLink, setInviteLink] = useState('');
   const [teamError, setTeamError] = useState('');
@@ -214,11 +227,12 @@ export default function EnergyWorkspace({
   const fileRef = useRef(null);
   const searchInputRef = useRef(null);
   const today = useMemo(() => new Date(), []);
-  const pinnedSite = sites.find((site) => site.latitude != null && site.longitude != null
-    && Number.isFinite(Number(site.latitude)) && Number.isFinite(Number(site.longitude)));
-  const sceneLocation = pinnedSite
-    ? `${Math.abs(Number(pinnedSite.latitude)).toFixed(2)}°${Number(pinnedSite.latitude) < 0 ? 'S' : 'N'}  ${Math.abs(Number(pinnedSite.longitude)).toFixed(2)}°${Number(pinnedSite.longitude) < 0 ? 'W' : 'E'}`
-    : `${organization.state.toUpperCase()} · INDIA`;
+  const todayIso = useMemo(() => localIsoDate(), []);
+  const orgTypeOptions = useMemo(() => (
+    organizationDraft.type && !ORGANIZATION_TYPES.includes(organizationDraft.type)
+      ? [organizationDraft.type, ...ORGANIZATION_TYPES]
+      : ORGANIZATION_TYPES
+  ), [organizationDraft.type]);
 
   const profile = useMemo(() => buildScheduleProfile(rooms, profileMode), [rooms, profileMode]);
   const rankedRooms = useMemo(() => rooms.map((room) => ({ ...room, estimate: roomEstimate(room, organization.tariffRate, organization.carbonFactor, organization.operatingHours) })).sort((a, b) => b.estimate.wasteKwh - a.estimate.wasteKwh), [rooms, organization]);
@@ -238,17 +252,18 @@ export default function EnergyWorkspace({
   const selectedProvider = stateProviders.find((provider) => provider.id === newBill.providerKey);
 
   useEffect(() => {
-    if (tutorialAutoChecked.current) return;
-    tutorialAutoChecked.current = true;
+    if (tutorialAutoChecked.current) return undefined;
     const key = `syncspace_tutorial_seen_${isDemo ? 'demo' : (user?.id || user?.email || 'user')}`;
     const alreadySeen = window.localStorage.getItem(key) === '1';
     if (isNewSignup || (!alreadySeen && !isDemo)) {
       const timer = window.setTimeout(() => {
+        tutorialAutoChecked.current = true;
         setTutorialInitialTab('tour');
         setTutorialOpen(true);
       }, 250);
       return () => window.clearTimeout(timer);
     }
+    tutorialAutoChecked.current = true;
     return undefined;
   }, [isNewSignup, isDemo, user?.id, user?.email]);
 
@@ -272,7 +287,7 @@ export default function EnergyWorkspace({
     const observer = new IntersectionObserver((entries) => {
       const visible = entries.filter((entry) => entry.isIntersecting).sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
       if (visible) setActiveSection(visible.target.id);
-    }, { rootMargin: '-20% 0px -62% 0px', threshold: [0, 0.1, 0.35, 0.6] });
+    }, { rootMargin: '-15% 0px -45% 0px', threshold: [0, 0.1, 0.25, 0.5] });
     sections.forEach((section) => observer.observe(section));
     return () => observer.disconnect();
   }, []);
@@ -296,22 +311,23 @@ export default function EnergyWorkspace({
       }
       if (event.key === 'Escape') {
         if (mobileMoreOpenRef.current) setMobileMoreOpen(false);
-        if (selectedRoom) {
+        if (selectedRoom && !drawerBusy) {
           setSelectedRoomId(null);
           setRoomAnalysis(null);
           setEditingRoomMeta(false);
+          setConfirmDeleteRoom(false);
         }
-        setOrganizationModal(false);
+        if (!orgBusy) setOrganizationModal(false);
         if (!zoneBusy) setZoneModal(false);
-        setTeamModal(false);
-        setBillModal('');
+        if (!teamBusy) setTeamModal(false);
+        if (!billBusy) setBillModal('');
         setMethodologyOpen(false);
         setBenchmarkingRoom(null);
       }
     };
     document.addEventListener('keydown', handleShortcut);
     return () => document.removeEventListener('keydown', handleShortcut);
-  }, [selectedRoom, zoneBusy]);
+  }, [selectedRoom, drawerBusy, orgBusy, zoneBusy, teamBusy, billBusy]);
 
   const goToSection = (id) => {
     setMobileMoreOpen(false);
@@ -324,12 +340,13 @@ export default function EnergyWorkspace({
     setBbpsPartner(organization.bbpsPartner || 'Setu');
     setPaymentPortalUrl(organization.paymentPortalUrl || '');
     setPortalDraft(organization.paymentPortalUrl || '');
+    setOrgError('');
     setOrganizationModal(true);
   };
 
   const openZoneModal = () => {
     if (!sites.length) {
-      setToast('Add a location first, then connect facility zones to it.');
+      setToast({ text: 'Add a building first, then connect rooms to it.', isError: true });
       goToSection('locations');
       return;
     }
@@ -339,7 +356,7 @@ export default function EnergyWorkspace({
       site_id: String(sites[0].id),
       zone_type: 'office',
       area_sqm: '50',
-      appliances: [{ name: '', power_watts: '', load_factor: '1', standby_watts: '0' }],
+      appliances: [makeApplianceRow()],
     });
     setZoneError('');
     setZoneModal(true);
@@ -362,7 +379,7 @@ export default function EnergyWorkspace({
 
   const addEquipmentRow = () => setZoneDraft((current) => ({
     ...current,
-    appliances: [...current.appliances, { name: '', power_watts: '', load_factor: '1', standby_watts: '0' }],
+    appliances: [...current.appliances, makeApplianceRow()],
   }));
 
   const updateEquipmentRow = (index, field, value) => setZoneDraft((current) => ({
@@ -463,12 +480,12 @@ export default function EnergyWorkspace({
     if (!nextFile) return;
     if (!nextFile.name.toLowerCase().endsWith('.csv')) {
       setFile(null);
-      setToast('Choose a .csv file to continue.');
+      setToast({ text: 'Choose a .csv file to continue.', isError: true });
       return;
     }
     if (nextFile.size > 10 * 1024 * 1024) {
       setFile(null);
-      setToast('This file is larger than 10 MB. Choose a smaller CSV.');
+      setToast({ text: 'This file is larger than 10 MB. Choose a smaller CSV.', isError: true });
       return;
     }
     try {
@@ -476,32 +493,32 @@ export default function EnergyWorkspace({
       const columns = firstLine.split(',').map((column) => column.trim().replaceAll('"', ''));
       if (!['day_of_week', 'start_time', 'end_time'].every((column) => columns.includes(column))) {
         setFile(null);
-        setToast('CSV needs day_of_week, start_time and end_time columns.');
+        setToast({ text: 'CSV needs day_of_week, start_time and end_time columns.', isError: true });
         return;
       }
       setFile(nextFile);
     } catch {
       setFile(null);
-      setToast('This CSV could not be read. Try saving it as UTF-8.');
+      setToast({ text: 'This CSV could not be read. Try saving it as UTF-8.', isError: true });
     }
   };
 
   const submitSchedule = async (event) => {
     event.preventDefault();
-    if (isDemo) return setToast('Schedule uploads need the live workspace API. This sample workspace is read-only.');
-    if (!isOnline) return setToast('Connect the workspace API before uploading a schedule.');
-    if (!importRoomId) return setToast('Choose a zone for this schedule.');
-    if (!file) return setToast('Choose a CSV file to upload.');
+    if (isDemo) return setToast({ text: 'Schedule CSV uploads require a signed-in account. Add individual slots inside any room instead.', isError: true });
+    if (!isOnline) return setToast({ text: 'Connect the SyncSpace server before uploading a schedule.', isError: true });
+    if (!importRoomId) return setToast({ text: 'Choose a room for this schedule.', isError: true });
+    if (!file) return setToast({ text: 'Choose a CSV file to upload.', isError: true });
     setUploading(true);
     try {
       const response = await uploadScheduleCSV(importRoomId, file);
-      setToast(response.message || 'Schedule added to the selected zone.');
+      setToast({ text: response.message || 'Schedule added to the selected room.', isError: false });
       setFile(null);
       setImportRoomId('');
       if (fileRef.current) fileRef.current.value = '';
       await onRefresh();
     } catch (error) {
-      setToast(error.response?.data?.detail || 'Upload failed. Check the file format and try again.');
+      setToast({ text: errorMessage(error, 'Upload failed. Check the file format and try again.'), isError: true });
     } finally {
       setUploading(false);
     }
@@ -510,6 +527,7 @@ export default function EnergyWorkspace({
   const openRoomDrawer = (room) => {
     setSelectedRoomId(room.id);
     setRoomAnalysis(null);
+    setConfirmDeleteRoom(false);
     setEditingRoomMeta(false);
     setRoomMetaDraft({
       name: room.name || '',
@@ -522,27 +540,35 @@ export default function EnergyWorkspace({
   };
 
   const closeRoomDrawer = () => {
+    if (drawerBusy) return;
     setSelectedRoomId(null);
     setRoomAnalysis(null);
     setEditingRoomMeta(false);
+    setConfirmDeleteRoom(false);
   };
 
   const handleSaveRoomMeta = async (event) => {
     event.preventDefault();
     if (!selectedRoom || !onUpdateRoom) return;
+    const areaNum = Number(roomMetaDraft.area_sqm);
+    if (!roomMetaDraft.name.trim() || !roomMetaDraft.block.trim() || !(areaNum >= 1)) {
+      setToast({ text: 'Enter room name, block, and an area of at least 1 m².', isError: true });
+      return;
+    }
     setDrawerBusy(true);
     try {
       await onUpdateRoom(selectedRoom.id, {
         name: roomMetaDraft.name.trim(),
         block: roomMetaDraft.block.trim(),
         zone_type: roomMetaDraft.zone_type,
-        area_sqm: Number(roomMetaDraft.area_sqm) || 50,
+        area_sqm: areaNum,
       });
+      setRoomAnalysis(null);
       if (!isDemo) await onRefresh();
       setEditingRoomMeta(false);
-      setToast('Zone details updated.');
+      setToast({ text: 'Room details updated.', isError: false });
     } catch (error) {
-      setToast(errorMessage(error, 'Could not update zone details.'));
+      setToast({ text: errorMessage(error, 'Could not update room details.'), isError: true });
     } finally {
       setDrawerBusy(false);
     }
@@ -550,15 +576,17 @@ export default function EnergyWorkspace({
 
   const handleRemoveRoom = async () => {
     if (!selectedRoom || !onDeleteRoom) return;
-    if (!window.confirm(`Delete zone "${selectedRoom.name}" and all its equipment and schedules?`)) return;
+    setConfirmDeleteRoom(false);
     setDrawerBusy(true);
     try {
       await onDeleteRoom(selectedRoom.id);
-      closeRoomDrawer();
+      setSelectedRoomId(null);
+      setRoomAnalysis(null);
+      setEditingRoomMeta(false);
       if (!isDemo) await onRefresh();
-      setToast('Zone deleted.');
+      setToast({ text: 'Room deleted.', isError: false });
     } catch (error) {
-      setToast(errorMessage(error, 'Could not delete this zone.'));
+      setToast({ text: errorMessage(error, 'Could not delete this room.'), isError: true });
     } finally {
       setDrawerBusy(false);
     }
@@ -571,7 +599,7 @@ export default function EnergyWorkspace({
     const lf = Number(newAppliance.load_factor);
     const standby = Number(newAppliance.standby_watts);
     if (!newAppliance.name.trim() || !(power > 0) || lf < 0.05 || lf > 1 || standby < 0 || standby > power * lf) {
-      setToast('Enter valid equipment power, load factor (0.05–1), and standby watts.');
+      setToast({ text: 'Enter valid equipment power, load factor (0.05–1), and standby watts.', isError: true });
       return;
     }
     setDrawerBusy(true);
@@ -583,10 +611,11 @@ export default function EnergyWorkspace({
         standby_watts: standby,
       });
       setNewAppliance({ name: '', power_watts: '', load_factor: '1', standby_watts: '0' });
+      setRoomAnalysis(null);
       if (!isDemo) await onRefresh();
-      setToast('Equipment added to zone.');
+      setToast({ text: 'Appliance added to room.', isError: false });
     } catch (error) {
-      setToast(errorMessage(error, 'Could not add equipment.'));
+      setToast({ text: errorMessage(error, 'Could not add appliance.'), isError: true });
     } finally {
       setDrawerBusy(false);
     }
@@ -597,10 +626,11 @@ export default function EnergyWorkspace({
     setDrawerBusy(true);
     try {
       await onDeleteAppliance(selectedRoom.id, applianceId);
+      setRoomAnalysis(null);
       if (!isDemo) await onRefresh();
-      setToast('Equipment removed.');
+      setToast({ text: 'Appliance removed.', isError: false });
     } catch (error) {
-      setToast(errorMessage(error, 'Could not remove equipment.'));
+      setToast({ text: errorMessage(error, 'Could not remove appliance.'), isError: true });
     } finally {
       setDrawerBusy(false);
     }
@@ -612,10 +642,11 @@ export default function EnergyWorkspace({
     setDrawerBusy(true);
     try {
       await onAddSchedule(selectedRoom.id, newSchedule);
+      setRoomAnalysis(null);
       if (!isDemo) await onRefresh();
-      setToast('Schedule slot added.');
+      setToast({ text: 'Schedule slot added.', isError: false });
     } catch (error) {
-      setToast(errorMessage(error, 'Could not add schedule slot.'));
+      setToast({ text: errorMessage(error, error?.message || 'Could not add schedule slot.'), isError: true });
     } finally {
       setDrawerBusy(false);
     }
@@ -626,10 +657,11 @@ export default function EnergyWorkspace({
     setDrawerBusy(true);
     try {
       await onDeleteSchedule(selectedRoom.id, scheduleId);
+      setRoomAnalysis(null);
       if (!isDemo) await onRefresh();
-      setToast('Schedule entry removed.');
+      setToast({ text: 'Schedule entry removed.', isError: false });
     } catch (error) {
-      setToast(errorMessage(error, 'Could not remove schedule entry.'));
+      setToast({ text: errorMessage(error, 'Could not remove schedule entry.'), isError: true });
     } finally {
       setDrawerBusy(false);
     }
@@ -665,7 +697,7 @@ export default function EnergyWorkspace({
       const estimate = isDemo ? roomEstimate(selectedRoom, organization.tariffRate, organization.carbonFactor, organization.operatingHours) : await fetchRoomAnalysis(selectedRoom.id, organization);
       setRoomAnalysis(estimate);
     } catch {
-      setToast('Could not calculate this zone right now. Refresh and try again.');
+      setToast({ text: 'Could not calculate this room right now. Refresh and try again.', isError: true });
     } finally {
       setAnalyzing(false);
     }
@@ -673,8 +705,10 @@ export default function EnergyWorkspace({
 
   const saveOrganization = async (event) => {
     event.preventDefault();
+    setOrgError('');
     const next = {
       ...organizationDraft,
+      name: organizationDraft.name.trim(),
       flatTariffRate: Number(organizationDraft.flatTariffRate ?? organizationDraft.tariffRate),
       peakTariffRate: Number(organizationDraft.peakTariffRate ?? organizationDraft.flatTariffRate ?? organizationDraft.tariffRate),
       offpeakTariffRate: Number(organizationDraft.offpeakTariffRate ?? organizationDraft.flatTariffRate ?? organizationDraft.tariffRate),
@@ -683,22 +717,27 @@ export default function EnergyWorkspace({
       carbonFactor: Number(organizationDraft.carbonFactor),
       operatingHours: Number(organizationDraft.operatingHours),
     };
+    setOrgBusy(true);
     try {
       await onOrganizationChange(next);
       setOrganizationModal(false);
-      setToast('Workspace profile updated. Estimates are recalculating.');
+      setToast({ text: 'Workspace profile updated. Estimates are recalculating.', isError: false });
     } catch (error) {
-      setToast(errorMessage(error, 'Could not update the workspace profile.'));
+      setOrgError(errorMessage(error, 'Could not update the workspace profile.'));
+    } finally {
+      setOrgBusy(false);
     }
   };
 
   const addBillRecord = async (event) => {
     event.preventDefault();
+    setBillModalError('');
     const providerName = newBill.providerKey === '__other' ? newBill.customBiller.trim() : selectedProvider?.name;
     if (!providerName || !newBill.amount || Number(newBill.amount) <= 0 || !newBill.dueDate) {
-      setToast('Choose a provider, add a positive amount, and choose the due date.');
+      setBillModalError('Choose a provider, enter a positive amount, and choose the due date.');
       return;
     }
+    setBillBusy(true);
     try {
       const payload = { ...newBill, biller: providerName, reference: newBill.reference.trim() || '—', site: newBill.site.trim() || 'Portfolio' };
       const created = isDemo
@@ -708,42 +747,51 @@ export default function EnergyWorkspace({
       setNewBill({ biller: '', providerKey: '', customBiller: '', state: organization.state || 'Maharashtra', site: '', reference: '', amount: '', dueDate: '' });
       setBillModal('');
       if (!isDemo) await onRefresh();
-      setToast('Bill record added to this organization’s ledger.');
+      setToast({ text: 'Bill record added to this organization’s ledger.', isError: false });
     } catch (error) {
-      setToast(errorMessage(error, 'Could not add this bill record.'));
+      setBillModalError(errorMessage(error, 'Could not add this bill record.'));
+    } finally {
+      setBillBusy(false);
     }
   };
 
   const recordExternalPayment = async (event) => {
     event.preventDefault();
+    setBillModalError('');
     if (!editingBill || !paymentReference.trim()) {
-      setToast('Add the transaction reference from your provider.');
+      setBillModalError('Add the transaction reference from your provider.');
       return;
     }
+    setBillBusy(true);
     try {
       const updated = isDemo
-        ? { ...editingBill, status: 'paid', paidDate: new Date().toISOString().slice(0, 10), paymentReference: paymentReference.trim() }
+        ? { ...editingBill, status: 'paid', paidDate: todayIso, paymentReference: paymentReference.trim() }
         : await recordBillPayment(editingBill.id, paymentReference.trim());
       setBillRecords((current) => current.map((bill) => bill.id === editingBill.id ? updated : bill));
       setBillModal('');
       setEditingBill(null);
       setPaymentReference('');
       if (!isDemo) await onRefresh();
-      setToast('Payment record updated. SyncSpace did not initiate the payment.');
+      setToast({ text: 'Payment record updated. SyncSpace did not initiate the payment.', isError: false });
     } catch (error) {
-      setToast(errorMessage(error, 'Could not save this payment record.'));
+      setBillModalError(errorMessage(error, 'Could not save this payment record.'));
+    } finally {
+      setBillBusy(false);
     }
   };
 
   const archiveRecord = async (bill) => {
-    if (!window.confirm(`Archive the bill record for ${bill.biller}?`)) return;
+    setConfirmArchiveBillId(null);
+    setBillBusy(true);
     try {
       const updated = isDemo ? { ...bill, status: 'void' } : await archiveBillRecord(bill.id);
       setBillRecords((current) => current.map((item) => item.id === bill.id ? updated : item));
       if (!isDemo) await onRefresh();
-      setToast('Bill record archived.');
+      setToast({ text: 'Bill record archived.', isError: false });
     } catch (error) {
-      setToast(errorMessage(error, 'Could not archive this bill record.'));
+      setToast({ text: errorMessage(error, 'Could not archive this bill record.'), isError: true });
+    } finally {
+      setBillBusy(false);
     }
   };
 
@@ -751,18 +799,20 @@ export default function EnergyWorkspace({
     const rows = [['Provider', 'State / territory', 'Site', 'Consumer / bill reference', 'Amount (INR)', 'Due date', 'Status', 'Paid date', 'Provider transaction reference']];
     for (const bill of billRecords) rows.push([bill.biller, bill.state, bill.site, bill.reference, bill.amount, bill.dueDate, bill.status, bill.paidDate || '', bill.paymentReference || '']);
     downloadCsv('syncspace-electricity-records.csv', rows);
-    setToast('Electricity records exported.');
+    setToast({ text: 'Electricity records exported.', isError: false });
   };
 
   const openPaymentRecord = (bill) => {
     setEditingBill(bill);
     setPaymentReference('');
+    setBillModalError('');
     setBillModal('payment');
   };
 
   const openProviderPortal = () => {
     if (!paymentPortalUrl) {
       setPortalDraft('');
+      setBillModalError('');
       setBillModal('bbps');
       return;
     }
@@ -770,29 +820,34 @@ export default function EnergyWorkspace({
   };
 
   const saveBbpsSetup = async () => {
+    setBillModalError('');
     const portal = portalDraft.trim();
     if (portal) {
       try {
         const parsed = new URL(portal);
         if (parsed.protocol !== 'https:') throw new Error('HTTPS required');
       } catch {
-        setToast('Enter a valid HTTPS bill-pay portal link supplied by your provider.');
+        setBillModalError('Enter a valid HTTPS bill-pay portal link supplied by your provider.');
         return;
       }
     }
+    setBillBusy(true);
     try {
       await onOrganizationChange({ ...organization, bbpsPartner, paymentPortalUrl: portal });
       setPaymentPortalUrl(portal);
       setBillModal('');
-      setToast(portal ? `${bbpsPartner} portal saved for this organization.` : `${bbpsPartner} saved as the preferred partner.`);
+      setToast({ text: portal ? `${bbpsPartner} portal saved for this organization.` : `${bbpsPartner} saved as the preferred partner.`, isError: false });
     } catch (error) {
-      setToast(errorMessage(error, 'Could not save the provider configuration.'));
+      setBillModalError(errorMessage(error, 'Could not save the provider configuration.'));
+    } finally {
+      setBillBusy(false);
     }
   };
 
   const loadTeam = async () => {
     setTeamLoading(true);
     setTeamError('');
+    setConfirmRemoveMemberId(null);
     if (isDemo) {
       setTeamMembers(DEMO_TEAM);
       setTeamInvitations([]);
@@ -818,7 +873,7 @@ export default function EnergyWorkspace({
 
   const inviteTeamMember = async (event) => {
     event.preventDefault();
-    if (isDemo) return setTeamError('Invitations are disabled in the read-only assignment demo.');
+    if (isDemo) return setTeamError('Invitations are disabled in read-only Sample Demo mode.');
     setTeamBusy(true);
     setTeamError('');
     try {
@@ -839,14 +894,14 @@ export default function EnergyWorkspace({
   const copyInvite = async () => {
     try {
       await navigator.clipboard.writeText(inviteLink);
-      setToast('Invitation link copied. Share it with the invited teammate.');
+      setToast({ text: 'Invitation link copied. Share it with the invited teammate.', isError: false });
     } catch {
-      setToast('Select and copy the invitation link.');
+      setToast({ text: 'Select and copy the invitation link manually.', isError: true });
     }
   };
 
   const changeMemberRole = async (member, nextRole) => {
-    if (isDemo) return setTeamError('Role changes are disabled in the read-only assignment demo.');
+    if (isDemo) return setTeamError('Role changes are disabled in read-only Sample Demo mode.');
     try {
       const changed = await updateMember(member.id, { role: nextRole });
       setTeamMembers((current) => current.map((item) => item.id === changed.id ? changed : item));
@@ -856,18 +911,21 @@ export default function EnergyWorkspace({
   };
 
   const removeMember = async (member) => {
-    if (isDemo) return setTeamError('Member changes are disabled in the read-only assignment demo.');
-    if (!window.confirm(`Remove ${member.user.full_name} from this workspace?`)) return;
+    if (isDemo) return setTeamError('Member changes are disabled in read-only Sample Demo mode.');
+    setConfirmRemoveMemberId(null);
+    setTeamBusy(true);
     try {
       const changed = await suspendMember(member.id);
       setTeamMembers((current) => current.map((item) => item.id === changed.id ? changed : item));
     } catch (error) {
       setTeamError(errorMessage(error, 'Could not remove this team member.'));
+    } finally {
+      setTeamBusy(false);
     }
   };
 
   const cancelInvitation = async (invitation) => {
-    if (isDemo) return setTeamError('Invitation changes are disabled in the read-only assignment demo.');
+    if (isDemo) return setTeamError('Invitation changes are disabled in read-only Sample Demo mode.');
     try {
       await revokeInvitation(invitation.id);
       setTeamInvitations((current) => current.filter((item) => item.id !== invitation.id));
@@ -885,96 +943,139 @@ export default function EnergyWorkspace({
         </button>
         <div className="ss-side-label">WORKSPACE</div>
         <nav className="ss-navigation" aria-label="Main navigation">
-          {visibleNav.map((item) => <button key={item.id} className={'ss-nav-item' + (activeSection === item.id ? ' is-active' : '')} onClick={() => goToSection(item.id)} aria-current={activeSection === item.id ? 'page' : undefined}>
-            <span className="ss-nav-number">{item.number}</span><span>{item.label}</span><ChevronRight size={14} />
-          </button>)}
+          {visibleNav.map((item) => {
+            const NavIcon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={'ss-nav-item' + (activeSection === item.id ? ' is-active' : '')}
+                onClick={() => goToSection(item.id)}
+                aria-current={activeSection === item.id ? 'page' : undefined}
+                aria-label={item.label}
+                title={item.label}
+              >
+                <span className="ss-nav-icon"><NavIcon size={15} strokeWidth={1.8} aria-hidden="true" /></span>
+                <span className="ss-nav-label">{item.label}</span>
+                <ChevronRight size={14} className="ss-nav-chevron" aria-hidden="true" />
+              </button>
+            );
+          })}
         </nav>
         <div className="ss-sidebar-bottom">
-          <div className="ss-mission-card"><span className="ss-mission-icon"><BookOpen size={14} /></span><span className="ss-side-label">NEW HERE?</span><p>Simple setup &amp; feature guide.</p><span className="ss-mission-index">Step-by-step tour + simple terms.</span><button className="ss-mission-method" onClick={() => openTutorial('tour')}>Start tutorial <ArrowRight size={11} /></button><button className="ss-mission-method" style={{ marginTop: '6px' }} onClick={() => setMethodologyOpen(true)}>How math works <ArrowRight size={11} /></button></div>
-          <button className="ss-profile-chip" onClick={() => canManageWorkspace && openOrganizationSettings()} aria-label={canManageWorkspace ? 'Open workspace settings' : 'Your account'}><span className="ss-avatar">{user.full_name.charAt(0).toUpperCase()}</span><span><strong>{user.full_name}</strong><small>{role} · {organization.name}</small></span><MoreHorizontal size={16} /></button>
+          <div className="ss-mission-card">
+            <span className="ss-mission-icon"><BookOpen size={14} /></span>
+            <span className="ss-side-label">WORKSPACE GUIDE</span>
+            <p>Setup steps &amp; calculation formulas.</p>
+            <div className="ss-mission-actions">
+              <button type="button" className="ss-mission-method" onClick={() => openTutorial('tour')}>Start tutorial <ArrowRight size={12} /></button>
+              <button type="button" className="ss-mission-method" onClick={() => setMethodologyOpen(true)}>How math works <ArrowRight size={12} /></button>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="ss-profile-chip"
+            onClick={() => canManageWorkspace && openOrganizationSettings()}
+            aria-label={canManageWorkspace ? 'Open workspace settings' : 'Your account'}
+            disabled={!canManageWorkspace}
+          >
+            <span className="ss-avatar">{user.full_name.charAt(0).toUpperCase()}</span>
+            <span><strong>{user.full_name}</strong><small>{role} · {organization.name}</small></span>
+            {canManageWorkspace && <Sliders size={14} aria-hidden="true" />}
+          </button>
         </div>
       </aside>
 
       <main className="ss-main">
         <header className="ss-topbar">
-          <div className="ss-breadcrumb"><span>{organization.name}</span><ChevronDown size={13} /><span className="ss-breadcrumb-sep">/</span><span>Home summary</span></div>
+          <div className="ss-breadcrumb">
+            <strong>{organization.name}</strong>
+            <span className="ss-breadcrumb-sep">/</span>
+            <span>Workspace summary</span>
+          </div>
           <div className="ss-topbar-right">
-            <button className="ss-org-switch" onClick={() => openTutorial('tour')} title="Open guided walkthrough, feature guide, and simple terms glossary"><BookOpen size={14} /><span>Tutorial &amp; Guide</span></button>
-            <button className="ss-org-switch" onClick={exportPortfolioReport}><Download size={14} /><span>Export CSV</span></button>
-            {canManageWorkspace && <button className="ss-org-switch" onClick={openOrganizationSettings}><Building2 size={14} /><span>Settings</span></button>}
-            {canManageWorkspace && <button className="ss-org-switch" onClick={openTeam}><Users size={14} /><span>Team</span></button>}
-            <span className={'ss-connection' + (isOnline ? ' is-online' : '') + (isDemo ? ' is-demo' : '')}><i />{isDemo ? 'SAMPLE DEMO' : isOnline ? 'Connected' : 'Offline'}</span>
+            <button type="button" className="ss-org-switch" onClick={() => openTutorial('tour')} aria-label="Tutorial and Guide" title="Open guided walkthrough and glossary"><BookOpen size={14} /><span>Tutorial &amp; Guide</span></button>
+            <button type="button" className="ss-org-switch" onClick={exportPortfolioReport} aria-label="Export portfolio report CSV" title="Export portfolio report CSV"><Download size={14} /><span>Export CSV</span></button>
+            {canManageWorkspace && <button type="button" className="ss-org-switch" onClick={openOrganizationSettings} aria-label="Workspace settings" title="Workspace settings"><Building2 size={14} /><span>Settings</span></button>}
+            {canManageWorkspace && <button type="button" className="ss-org-switch" onClick={openTeam} aria-label="Manage team" title="Manage team members"><Users size={14} /><span>Team</span></button>}
+            <span className={'ss-connection' + (isOnline ? ' is-online' : '') + (isDemo ? ' is-demo' : '')}><i />{isDemo ? 'SAMPLE DEMO' : isOnline ? 'Connected' : refreshing ? 'Connecting…' : 'Offline'}</span>
             <span className="ss-topbar-divider" />
             <span className="ss-topbar-date">{today.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
-            <button className="ss-logout-button" onClick={onLogout} aria-label="Sign out" title="Sign out"><LogOut size={15} /><span>Sign out</span></button>
+            <button type="button" className="ss-logout-button" onClick={onLogout} aria-label="Sign out" title="Sign out"><LogOut size={15} /><span>Sign out</span></button>
           </div>
         </header>
 
         <div className="ss-content">
-          <section className="ss-cinematic" id="overview" data-section>
-            <div className="ss-cinematic-grain" aria-hidden="true" />
-            <div className="ss-cinematic-copy">
-              <div className="ss-cinematic-kicker"><span className="ss-cinematic-pulse" /> SIMPLE ENERGY TRACKING <span>/ INDIA · {organization.state.toUpperCase()}</span></div>
-              <p className="ss-cinematic-eyebrow">Easy electricity tracking for your buildings and rooms.</p>
-              <h1>See where power<br />goes, <em>simply.</em></h1>
-              <p className="ss-cinematic-description">Spot rooms leaving lights or ACs on after hours, track monthly electricity bills, and test money-saving ideas across your {organization.type.toLowerCase()}.</p>
-              <div className="ss-cinematic-actions"><button className="ss-cinematic-cta" onClick={() => openTutorial('tour')}>Take 2-min guided tour <ArrowRight size={15} /></button><button className="ss-cinematic-link" onClick={() => goToSection('locations')}>View buildings <ArrowDownRight size={14} /></button><button className="ss-cinematic-link" onClick={() => goToSection('smart-grid')}>Smart meters &amp; alerts <ArrowRight size={14} /></button>{canViewBills && <button className="ss-cinematic-link" onClick={() => goToSection('bills')}>Electricity bills <ArrowRight size={14} /></button>}</div>
-              <div className="ss-cinematic-meta"><span><i />{organization.name}</span><span>{refreshing ? 'Refreshing…' : lastUpdated ? 'Updated ' + lastUpdated.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : 'Based on room timetables'}<button onClick={onRefresh} disabled={refreshing} aria-label="Refresh workspace data" title="Refresh workspace data" className="ss-cinematic-refresh"><RefreshCw size={12} className={refreshing ? 'ss-spin' : ''} /></button></span></div>
-            </div>
-            <div className="ss-cinematic-art" aria-hidden="true">
-              <div className="ss-cinematic-coordinate ss-coordinate-one">{sceneLocation}<br />{pinnedSite?.name || 'YOUR BUILDINGS'}</div>
-              <div className="ss-cinematic-coordinate ss-coordinate-two">OVERVIEW&nbsp; / &nbsp;{sites.length.toString().padStart(2, '0')} BUILDINGS</div>
-              <svg viewBox="0 0 680 490" className="ss-city-scene" role="presentation">
-                <defs>
-                  <linearGradient id="ss-city-glow" x1="0" x2="1" y1="1" y2="0"><stop stopColor="#d7ff80" stopOpacity=".12"/><stop offset=".48" stopColor="#d7ff80" stopOpacity=".85"/><stop offset="1" stopColor="#d7ff80" stopOpacity=".08"/></linearGradient>
-                  <linearGradient id="ss-glass" x1="0" x2="1" y1="0" y2="1"><stop stopColor="#9cbf91" stopOpacity=".19"/><stop offset="1" stopColor="#101b18" stopOpacity=".04"/></linearGradient>
-                  <radialGradient id="ss-city-halo"><stop stopColor="#b8e774" stopOpacity=".2"/><stop offset="1" stopColor="#b8e774" stopOpacity="0"/></radialGradient>
-                </defs>
-                <ellipse cx="389" cy="269" rx="240" ry="202" fill="url(#ss-city-halo)" />
-                <g fill="none" stroke="#dcead3" strokeOpacity=".16" strokeWidth=".8"><path d="M37 386H643M55 407H625M86 428H594M132 449H548M188 469H492"/><path d="m46 386 205 83M151 386l143 83M260 386l83 83M364 386l22 83M480 386l-51 83M587 386l-110 83"/></g>
-                <g className="ss-city-buildings" stroke="#dbe8d4" strokeOpacity=".6" strokeWidth="1">
-                  <path d="M95 386V233l56-23v176M104 249l39-16M104 268l39-16M104 287l39-16M104 306l39-16M104 325l39-16M104 344l39-16M104 363l39-16" fill="url(#ss-glass)"/>
-                  <path d="M180 386V147l85-43v282M193 163l59-30M193 188l59-30M193 213l59-30M193 238l59-30M193 263l59-30M193 288l59-30M193 313l59-30M193 338l59-30M193 363l59-30" fill="url(#ss-glass)"/>
-                  <path d="M291 386V207l62-28v207M303 220l39-18M303 241l39-18M303 262l39-18M303 283l39-18M303 304l39-18M303 325l39-18M303 346l39-18M303 367l39-18" fill="url(#ss-glass)"/>
-                  <path d="M382 386V112l91 35v239M396 137l62 24M396 164l62 24M396 191l62 24M396 218l62 24M396 245l62 24M396 272l62 24M396 299l62 24M396 326l62 24M396 353l62 24" fill="url(#ss-glass)"/>
-                  <path d="M500 386V238l68 20v128M513 257l43 13M513 280l43 13M513 303l43 13M513 326l43 13M513 349l43 13M513 372l43 13" fill="url(#ss-glass)"/>
-                </g>
-                <g fill="#d9f0ba" opacity=".58"><circle cx="223" cy="99" r="2"/><circle cx="420" cy="88" r="1.5"/><circle cx="542" cy="188" r="1.5"/><circle cx="140" cy="170" r="1.4"/><circle cx="321" cy="129" r="1.7"/></g>
-                <path className="ss-energy-thread" d="M49 356C119 356 147 308 208 308s76-58 135-58 71 73 135 73 88-78 150-78" fill="none" stroke="url(#ss-city-glow)" strokeWidth="2"/>
-                <path className="ss-energy-thread ss-energy-thread-two" d="M62 367C134 367 148 339 202 339s86-36 143-36 75 42 137 42 89-48 137-48" fill="none" stroke="#c5ec86" strokeOpacity=".3" strokeWidth="1"/>
-                <circle className="ss-city-node ss-node-one" cx="208" cy="308" r="4" fill="#d6ff96"/><circle className="ss-city-node ss-node-two" cx="343" cy="250" r="4" fill="#d6ff96"/><circle className="ss-city-node ss-node-three" cx="478" cy="323" r="4" fill="#d6ff96"/>
-              </svg>
-              <div className="ss-scene-hud">
-                <div className="ss-scene-hud-top"><span><Activity size={11} /> DAILY SUMMARY</span><i /></div>
-                <div className="ss-scene-hud-label">EST. DAILY WASTE</div>
-                <div className="ss-scene-hud-value">{hasFacilityData ? number(dashboard?.campus_wasted_energy_kwh, 1) : '—'}<small>{hasFacilityData ? 'units (kWh) / day' : 'NO DATA YET'}</small></div>
-                <div className="ss-scene-hud-footer"><span><small>BUILDINGS</small><strong>{sites.length.toString().padStart(2, '0')}</strong></span><span><small>ROOMS</small><strong>{rooms.length.toString().padStart(2, '0')}</strong></span></div>
+          <section className="ss-hero-banner" id="overview" data-section>
+            <div className="ss-hero-copy">
+              <div className="ss-hero-kicker">
+                <span className="ss-hero-pulse" />
+                <span>{organization.type.toUpperCase()}</span>
+                <span>· {organization.state.toUpperCase()}, INDIA</span>
               </div>
-              <div className="ss-scene-caption"><span>{sites.length.toString().padStart(2, '0')}</span><span>BUILDINGS · ONE VIEW</span><span>TIMETABLE ESTIMATE</span></div>
-              <div className="ss-scene-corner" />
+              <h1>See where power<br />goes, <em>simply.</em></h1>
+              <p className="ss-hero-desc">Spot rooms leaving ACs or lights on after hours, monitor smart meters, and track monthly electricity bills across your sites.</p>
+              <div className="ss-hero-actions">
+                <button type="button" className="ss-hero-cta" onClick={() => openTutorial('tour')}>Take 2-min tour <ArrowRight size={15} /></button>
+                <button type="button" className="ss-hero-link" onClick={() => goToSection('locations')}>Buildings <ArrowDownRight size={14} /></button>
+                <button type="button" className="ss-hero-link" onClick={() => goToSection('smart-grid')}>Smart meters <ArrowRight size={14} /></button>
+                {canViewBills && <button type="button" className="ss-hero-link" onClick={() => goToSection('bills')}>Electricity bills <ArrowRight size={14} /></button>}
+              </div>
+              <div className="ss-hero-meta">
+                <span><i />{organization.name}</span>
+                <span>
+                  {refreshing ? 'Refreshing…' : lastUpdated ? 'Updated ' + lastUpdated.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : 'Based on room timetables'}
+                  <button type="button" onClick={onRefresh} disabled={refreshing} aria-label="Refresh workspace data" title="Refresh workspace data" className="ss-cinematic-refresh">
+                    <RefreshCw size={12} className={refreshing ? 'ss-spin' : ''} />
+                  </button>
+                </span>
+              </div>
+            </div>
+
+            <div className="ss-hero-snapshot" aria-label="Workspace snapshot">
+              <div className="ss-snapshot-item">
+                <small>BUILDINGS</small>
+                <strong>{sites.length}</strong>
+                <span>active sites</span>
+              </div>
+              <div className="ss-snapshot-item">
+                <small>TRACKED ROOMS</small>
+                <strong>{rooms.length}</strong>
+                <span>monitored spaces</span>
+              </div>
+              <div className="ss-snapshot-item">
+                <small>ELECTRICITY RATE</small>
+                <strong>₹{number(organization.tariffRate, 2)}</strong>
+                <span>{organization.tariffMode === 'time_of_use' ? 'ToU weighted / unit' : 'flat rate / unit'}</span>
+              </div>
+              <div className="ss-snapshot-item">
+                <small>OPEN HOURS / DAY</small>
+                <strong>{organization.operatingHours}h</strong>
+                <span>daily schedule target</span>
+              </div>
             </div>
           </section>
 
-          {isDemo && <div className="ss-demo-note"><span className="ss-demo-icon"><CircleHelp size={15} /></span><span><strong>Sample Demo Mode</strong> — Explore sample buildings, rooms, bills, smart meters, and calculators. Want a quick walkthrough? <button type="button" className="ss-inline-link" onClick={() => openTutorial('tour')}>Take the 2-min tour</button>.</span><button onClick={onRefresh}>Reset sample <RefreshCw size={12} /></button></div>}
+          {isDemo && <div className="ss-demo-note"><span className="ss-demo-icon"><CircleHelp size={15} /></span><span><strong>Sample Demo Mode</strong> — Explore sample buildings, rooms, bills, smart meters, and calculators. Want a quick walkthrough? <button type="button" className="ss-inline-link" onClick={() => openTutorial('tour')}>Take the 2-min tour</button>.</span><button type="button" onClick={onRefresh}>Reset sample <RefreshCw size={12} /></button></div>}
           {!isDemo && rooms.length === 0 && <div className="ss-demo-note"><span className="ss-demo-icon"><BookOpen size={15} /></span><span><strong>First time here?</strong> Start by adding a building, adding a room with its appliances, and uploading a timetable. <button type="button" className="ss-inline-link" onClick={() => openTutorial('guide')}>Open Setup Checklist &amp; Tutorial</button></span></div>}
-          {dataError && <div className="ss-data-error" role="status"><span>{dataError}</span><button onClick={onRefresh} disabled={refreshing}>{refreshing ? 'Refreshing…' : 'Refresh data'}</button></div>}
+          {dataError && <div className="ss-data-error" role="status"><span>{dataError}</span><button type="button" onClick={onRefresh} disabled={refreshing}>{refreshing ? 'Refreshing…' : 'Refresh data'}</button></div>}
 
           <section className="ss-metrics" aria-label="Organization energy estimates">
             <article className="ss-primary-metric">
-              <div className="ss-primary-wash" />
-              <div className="ss-primary-grid" />
               <div className="ss-primary-content">
-              <div className="ss-primary-label"><span className="ss-primary-mark"><Activity size={15} /></span> ESTIMATED DAILY WASTE <button className="ss-metric-help" onClick={() => setMethodologyOpen(true)} aria-label="How this number is calculated" title="How this is calculated"><CircleHelp size={13} /></button><span className="ss-primary-arrow"><ArrowDownRight size={14} /></span></div>
-              <div className="ss-primary-number">{hasFacilityData ? number(dashboard?.campus_wasted_energy_kwh, 1) : '—'}<span>{hasFacilityData ? 'units (kWh)' : ''}</span></div>
-              <div className="ss-primary-foot"><span>{hasFacilityData ? 'Power used during empty hours (from your timetables)' : 'Add rooms & appliances to see your estimate'}</span><span className="ss-primary-count">{rooms.length} ROOMS</span></div>
+                <div className="ss-primary-label">
+                  <span className="ss-primary-mark"><Activity size={15} /></span>
+                  <span>ESTIMATED DAILY WASTE</span>
+                  <button type="button" className="ss-metric-help" onClick={() => setMethodologyOpen(true)} aria-label="How this number is calculated" title="How this is calculated"><CircleHelp size={14} /></button>
+                </div>
+                <div className="ss-primary-number">{hasFacilityData ? number(dashboard?.campus_wasted_energy_kwh, 1) : '—'}<span>{hasFacilityData ? 'units (kWh)' : ''}</span></div>
+                <div className="ss-primary-foot"><span>{hasFacilityData ? 'Power used during empty hours (from your timetables)' : 'Add rooms & appliances to see your estimate'}</span><span className="ss-primary-count">{rooms.length} ROOMS</span></div>
               </div>
-              <div className="ss-orbit-art" aria-hidden="true"><span className="ss-orbit ss-orbit-one" /><span className="ss-orbit ss-orbit-two" /><span className="ss-orbit ss-orbit-three" /><i /><b /></div>
-              <div className="ss-primary-index">01 <span>/ DAILY</span></div>
             </article>
             <Metric icon={CircleDollarSign} label="Estimated daily cost" value={hasFacilityData ? '₹' + number(dashboard?.campus_financial_loss_inr, 0) : '—'} unit="" detail={hasFacilityData ? `Per day · at ₹${number(organization.tariffRate, 2)} per unit (kWh)` : 'Add rooms to estimate daily cost'} />
             <Metric icon={Leaf} label="Carbon footprint" value={hasFacilityData ? number(dashboard?.campus_carbon_footprint_kg, 1) : '—'} unit={hasFacilityData ? 'kg CO₂' : ''} detail={hasFacilityData ? `Daily emissions from waste · ${organization.carbonFactor} kg/unit` : 'Add rooms to estimate emissions'} />
             <article className="ss-metric ss-card ss-efficiency">
-              <div className="ss-metric-top"><span className="ss-metric-icon"><ShieldCheck size={16} strokeWidth={1.7} /></span><span className="ss-metric-label">Schedule match</span><MoreHorizontal size={16} className="ss-muted-icon" aria-hidden="true" /></div>
+              <div className="ss-metric-top"><span className="ss-metric-icon"><ShieldCheck size={16} strokeWidth={1.7} /></span><span className="ss-metric-label">Schedule match</span></div>
               <div className="ss-efficiency-row"><div className="ss-efficiency-value">{hasFacilityData ? number(score, 0) : '—'}<span>{hasFacilityData ? '%' : ''}</span></div><div className="ss-efficiency-ring" style={{ '--ss-angle': scoreAngle + 'deg' }}><span><Check size={13} /></span></div></div>
               <p className="ss-metric-detail">{hasFacilityData ? 'Scheduled room hours vs. open building hours' : 'Add timetables to check schedule match'}</p>
             </article>
@@ -994,7 +1095,7 @@ export default function EnergyWorkspace({
             onSelectRoom={openRoomDrawer}
           />
 
-          <div className="ss-section-caption"><span>READ THE PATTERN</span><span>01 — 05</span></div>
+          <div className="ss-section-caption"><span>READ THE PATTERN</span><span>DAILY PLAN</span></div>
           <div className="ss-analysis-grid">
             <ScheduleChart profile={profile} mode={profileMode} onModeChange={setProfileMode} />
             <aside className="ss-card ss-opportunity ss-action-center">
@@ -1017,6 +1118,7 @@ export default function EnergyWorkspace({
             organization={organization}
             isDemo={isDemo}
             canManage={canManageFacilities}
+            demoResetKey={demoResetKey}
           />
 
           <TaskManager
@@ -1027,36 +1129,48 @@ export default function EnergyWorkspace({
             onRefresh={onRefresh}
             isDemo={isDemo}
             canManage={canManageFacilities}
+            canDelete={canManageWorkspace}
           />
 
           <ScenarioTools rooms={rooms} organization={organization} />
 
           <section id="zones" data-section className="ss-zones-section">
-            <div className="ss-section-caption"><span>YOUR SPACES</span><span>02 — 04</span></div>
+            <div className="ss-section-caption"><span>YOUR SPACES</span><span>ROOM INVENTORY</span></div>
             <div className="ss-zones-heading">
               <div><div className="ss-kicker"><span className="ss-kicker-dot" /> ROOMS &amp; EQUIPMENT</div><h2>Every room, <em>in view.</em></h2><p>Appliances, opening hours, and efficiency scores for each room.</p></div>
-              <div className="ss-zones-heading-actions"><button className="ss-button ss-button-quiet" onClick={exportRooms}><Download size={15} /> Export CSV <ArrowRight size={14} /></button>{canManageFacilities && <button className="ss-button ss-button-primary" onClick={openZoneModal}><Plus size={15} /> Add room</button>}</div>
+              <div className="ss-zones-heading-actions"><button type="button" className="ss-button ss-button-quiet" onClick={exportRooms}><Download size={15} /> Export CSV <ArrowRight size={14} /></button>{canManageFacilities && <button type="button" className="ss-button ss-button-primary" onClick={openZoneModal}><Plus size={15} /> Add room</button>}</div>
             </div>
             <div className="ss-card ss-zone-table-card">
               <div className="ss-zone-toolbar">
                 <div className="ss-zone-count"><strong>{rooms.length.toString().padStart(2, '0')}</strong><span>rooms tracked</span></div>
                 <div className="ss-zone-tools">
                   <label className="ss-search"><Search size={15} /><input ref={searchInputRef} type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find a room" aria-label="Search rooms" /><kbd>/</kbd></label>
-                  <button className={'ss-filter-button' + (needsAttention ? ' is-selected' : '')} onClick={() => setNeedsAttention(!needsAttention)} aria-pressed={needsAttention}><span className="ss-filter-dot" /> Needs attention</button>
+                  <button type="button" className={'ss-filter-button' + (needsAttention ? ' is-selected' : '')} onClick={() => setNeedsAttention(!needsAttention)} aria-pressed={needsAttention}><span className="ss-filter-dot" /> Needs attention</button>
                 </div>
               </div>
-              {rooms.length === 0 ? <div className="ss-table-empty"><div className="ss-empty-mark"><Zap size={18} /></div><strong>No rooms added yet.</strong><p>Add your first room and pick its appliances (like ACs or lights), then add opening hours to see savings estimates.</p>{canManageFacilities && <button className="ss-text-action" onClick={openZoneModal}><Plus size={13} /> Add your first room</button>}</div> : filteredRooms.length === 0 ? <div className="ss-table-empty"><strong>No rooms match this search.</strong><p>Clear your search or filter to see all rooms.</p><button className="ss-text-action" onClick={() => { setSearch(''); setNeedsAttention(false); }}>Clear filters <X size={13} /></button></div> : <div className="ss-table-scroll"><table className="ss-zone-table"><thead><tr><th>ROOM / BUILDING</th><th>TOTAL DEVICE POWER</th><th>TIMETABLES</th><th>EST. DAILY WASTE</th><th>STATUS</th><th><span className="ss-visually-hidden">View room</span></th></tr></thead><tbody>
+              {rooms.length === 0 ? <div className="ss-table-empty"><div className="ss-empty-mark"><Zap size={18} /></div><strong>No rooms added yet.</strong><p>Add your first room and pick its appliances (like ACs or lights), then add opening hours to see savings estimates.</p>{canManageFacilities && <button type="button" className="ss-text-action" onClick={openZoneModal}><Plus size={13} /> Add your first room</button>}</div> : filteredRooms.length === 0 ? <div className="ss-table-empty"><strong>No rooms match this search.</strong><p>Clear your search or filter to see all rooms.</p><button type="button" className="ss-text-action" onClick={() => { setSearch(''); setNeedsAttention(false); }}>Clear filters <X size={13} /></button></div> : <div className="ss-table-scroll"><table className="ss-zone-table"><thead><tr><th>ROOM / BUILDING</th><th>TOTAL DEVICE POWER</th><th>TIMETABLES</th><th>EST. DAILY WASTE</th><th>STATUS</th><th><span className="ss-visually-hidden">Actions</span></th></tr></thead><tbody>
                 {filteredRooms.map((room, index) => {
                   const estimate = roomEstimate(room, organization.tariffRate, organization.carbonFactor, organization.operatingHours);
                   const attention = estimate.idleHours > 0 || !(room.schedules || []).length;
-                  return <tr key={room.id} onClick={() => openRoomDrawer(room)} tabIndex="0" onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') openRoomDrawer(room); }}>
+                  return <tr
+                    key={room.id}
+                    onClick={() => openRoomDrawer(room)}
+                    tabIndex="0"
+                    onKeyDown={(event) => {
+                      if (event.target !== event.currentTarget) return;
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        openRoomDrawer(room);
+                      }
+                    }}
+                  >
                     <td><span className="ss-table-index">{String(index + 1).padStart(2, '0')}</span><span className="ss-zone-name"><strong>{room.name}</strong><small>{room.block}</small></span></td>
                     <td><strong>{number(estimate.connectedKw, 2)} <small>kW</small></strong></td>
                     <td><span className="ss-schedule-count"><span />{(room.schedules || []).length} {(room.schedules || []).length === 1 ? 'slot' : 'slots'}</span></td>
                     <td><strong>{number(estimate.wasteKwh, 1)} <small>units</small></strong></td>
                     <td><span className={'ss-status-tag' + (attention ? ' is-attention' : '')}><i />{attention ? 'Check hours' : 'On track'}</span></td>
                     <td>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px' }}>
+                      <div className="ss-zone-row-actions">
                         <button
                           type="button"
                           className="ss-zone-bench-btn"
@@ -1066,24 +1180,24 @@ export default function EnergyWorkspace({
                             setBenchmarkingRoom(room);
                           }}
                         >
-                          <Award size={12} /> Check Efficiency
+                          <Award size={13} /> Check Efficiency
                         </button>
-                        <button className="ss-row-open" aria-label={'View ' + room.name}><ArrowUpRight size={15} /></button>
+                        <button type="button" className="ss-row-open" aria-label={'View ' + room.name}><ArrowUpRight size={15} /></button>
                       </div>
                     </td>
                   </tr>;
                 })}
               </tbody></table></div>}
-              <div className="ss-table-foot"><span>Estimate uses {organization.operatingHours} open hrs/day and ₹{number(organization.tariffRate, 2)}/unit.</span><span>CLICK ANY ROOM TO EDIT <ArrowRight size={12} /></span></div>
+              <div className="ss-table-foot"><span>Estimate uses {organization.operatingHours} open hrs/day and ₹{number(organization.tariffRate, 2)}/unit.</span><span>{canManageFacilities ? 'CLICK ANY ROOM TO EDIT' : 'CLICK ANY ROOM TO INSPECT'} <ArrowRight size={12} /></span></div>
             </div>
           </section>
 
           {canManageFacilities && <section id="imports" data-section className="ss-import-section">
-            <div className="ss-section-caption"><span>ROOM TIMETABLES</span><span>03 — 05</span></div>
+            <div className="ss-section-caption"><span>ROOM TIMETABLES</span><span>CSV IMPORT</span></div>
             <div className="ss-import-grid">
-              <div className="ss-import-intro"><div className="ss-kicker"><span className="ss-kicker-dot" /> UPLOAD SCHEDULES</div><h2>Upload room<br /><em>timetables.</em></h2><p>Upload a simple spreadsheet (.csv) showing when a room is actually used. We use this to spot power left on during empty hours.</p><button className="ss-template-link" onClick={downloadTemplate}><FileDown size={15} /> Download sample CSV <ArrowRight size={13} /></button><div className="ss-import-foot"><span><ShieldCheck size={13} /> Spreadsheets are processed securely in your workspace.</span></div></div>
+              <div className="ss-import-intro"><div className="ss-kicker"><span className="ss-kicker-dot" /> UPLOAD SCHEDULES</div><h2>Upload room<br /><em>timetables.</em></h2><p>Upload a simple spreadsheet (.csv) showing when a room is actually used. We use this to spot power left on during empty hours.</p><button type="button" className="ss-template-link" onClick={downloadTemplate}><FileDown size={15} /> Download sample CSV <ArrowRight size={13} /></button><div className="ss-import-foot"><span><ShieldCheck size={13} /> Spreadsheets are processed securely in your workspace.</span></div></div>
               <form className="ss-card ss-upload-card" onSubmit={submitSchedule}>
-                <div className="ss-upload-heading"><div><div className="ss-kicker"><span className="ss-kicker-dot" /> TIMETABLE UPLOAD</div><h3>Add a timetable</h3></div><span className="ss-upload-step">01 / 02</span></div>
+                <div className="ss-upload-heading"><div><div className="ss-kicker"><span className="ss-kicker-dot" /> TIMETABLE UPLOAD</div><h3>Add a timetable</h3></div><span className="ss-upload-step">CSV · 2 STEPS</span></div>
                 <label className="ss-field-label" htmlFor="ss-zone-select">CHOOSE A ROOM</label>
                 <div className="ss-room-select"><select id="ss-zone-select" value={importRoomId} onChange={(event) => setImportRoomId(event.target.value)} disabled={rooms.length === 0}><option value="">Select a room</option>{rooms.map((room) => <option key={room.id} value={room.id}>{room.name} · {room.block}</option>)}</select><ChevronDown size={15} /></div>
                 <div className={'ss-dropzone' + (dragging ? ' is-dragging' : '') + (file ? ' has-file' : '')} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setDragging(false); }} onDrop={(event) => { event.preventDefault(); setDragging(false); acceptFile(event.dataTransfer.files[0]); }}>
@@ -1091,57 +1205,72 @@ export default function EnergyWorkspace({
                   <button type="button" className="ss-dropzone-action" onClick={() => fileRef.current?.click()}><span className="ss-drop-icon">{file ? <Check size={19} /> : <UploadCloud size={20} />}</span><strong>{file ? file.name : dragging ? 'Drop your file here' : 'Drop a CSV file here'}</strong><span>{file ? number(file.size / 1024, 0) + ' KB · Ready to upload' : 'or browse files · .csv up to 10 MB'}</span></button>
                   {file && <button type="button" className="ss-remove-file" onClick={() => { setFile(null); if (fileRef.current) fileRef.current.value = ''; }} aria-label="Remove selected file"><X size={13} /></button>}
                 </div>
-                {!isOnline && <p className="ss-upload-offline"><span /> Timetable upload requires a live account (disabled in read-only sample demo).</p>}
+                {!isOnline && <p className="ss-upload-offline"><span /> Timetable CSV upload requires a signed-in account. Add individual timetable slots inside any room above.</p>}
                 <div className="ss-upload-actions"><span><span className="ss-required-mark">*</span> Columns needed: day_of_week, start_time, end_time</span><button className="ss-button ss-button-primary" type="submit" disabled={uploading || !isOnline || !rooms.length}>{uploading ? <><RefreshCw className="ss-spin" size={14} /> Uploading</> : <>Upload timetable <ArrowRight size={14} /></>}</button></div>
               </form>
             </div>
           </section>}
 
           {canViewBills && <section id="bills" data-section className="ss-bills-section">
-            <div className="ss-section-caption"><span>ELECTRICITY BILLS</span><span>05 — PAYMENTS</span></div>
+            <div className="ss-section-caption"><span>ELECTRICITY BILLS</span><span>LEDGER &amp; PAY</span></div>
             <div className="ss-bills-heading">
               <div><div className="ss-kicker"><span className="ss-kicker-dot" /> BILLING &amp; RECORDS</div><h2>All your bills,<br /><em>in one place.</em></h2><p>Keep track of your electricity bills, due dates, and payment receipts across Indian electricity providers.</p></div>
               <div className="ss-bills-heading-actions">
                 {canManageWorkspace && (
-                  <button className="ss-button ss-button-quiet" onClick={triggerAlertsDispatch} disabled={alertsBusy} title="Email admins about bills due within 7 days and rooms with high daily waste">
+                  <button type="button" className="ss-button ss-button-quiet" onClick={triggerAlertsDispatch} disabled={alertsBusy} title="Email admins about bills due within 7 days and rooms with high daily waste">
                     <Mail size={15} /> {alertsBusy ? 'Sending…' : 'Email reminders'}
                   </button>
                 )}
-                <button className="ss-button ss-button-quiet" onClick={exportBillRecords}><Download size={15} /> Export bills</button>
-                <button className="ss-button ss-button-primary" onClick={() => setBillModal('add')}><Plus size={15} /> Add bill record</button>
+                <button type="button" className="ss-button ss-button-quiet" onClick={exportBillRecords}><Download size={15} /> Export bills</button>
+                <button type="button" className="ss-button ss-button-primary" onClick={() => { setBillModalError(''); setBillModal('add'); }}><Plus size={15} /> Add bill record</button>
               </div>
             </div>
 
-            <BillAnalyticsView billTrends={billTrends} forecast={forecast} organization={organization} />
+            <BillAnalyticsView billTrends={billTrends} forecast={forecast} />
 
             <div className="ss-bill-overview">
               <article className="ss-bbps-card">
                 <div className="ss-bbps-card-top"><span className="ss-bbps-monogram">BB</span><span className="ss-bbps-network">ONLINE BILL PAY (BBPS)</span><span className={'ss-bbps-status' + (paymentPortalUrl ? ' is-linked' : '')}><i />{paymentPortalUrl ? 'Payment portal linked' : `${bbpsPartner} · optional setup`}</span></div>
                 <div className="ss-bbps-copy"><h3>Quick link to<br /><em>pay bills online.</em></h3><p>Save your official electricity bill-pay portal link here so your team can pay bills in one click and save the receipt number.</p></div>
-              <div className="ss-bbps-card-foot"><span><MapPin size={13} /> {organization.state} · India</span><button onClick={paymentPortalUrl ? openProviderPortal : canManageWorkspace ? () => { setPortalDraft(''); setBillModal('bbps'); } : () => setToast('Ask a workspace owner or admin to connect a bill-pay portal.')}>{paymentPortalUrl ? <>Open bill-pay portal <ExternalLink size={13} /></> : canManageWorkspace ? <>Connect payment link <ArrowRight size={14} /></> : <>Ask an admin to connect <ArrowRight size={14} /></>}</button></div>
+                <div className="ss-bbps-card-foot"><span><MapPin size={13} /> {organization.state} · India</span><button type="button" onClick={paymentPortalUrl ? openProviderPortal : canManageWorkspace ? () => { setPortalDraft(''); setBillModalError(''); setBillModal('bbps'); } : () => setToast({ text: 'Ask a workspace owner or admin to connect a bill-pay portal.', isError: true })}>{paymentPortalUrl ? <>Open bill-pay portal <ExternalLink size={13} /></> : canManageWorkspace ? <>Connect payment link <ArrowRight size={14} /></> : <>Ask an admin to connect <ArrowRight size={14} /></>}</button></div>
               </article>
-              <article className="ss-bill-due-card"><div className="ss-bill-due-top"><span className="ss-bill-icon"><FileText size={16} /></span><span className="ss-bill-due-label">OPEN ELECTRICITY BILLS</span><span className="ss-bill-due-mark"><Activity size={15} /></span></div><strong>₹{number(dueTotal, 0)}</strong><p>{dueBills.length} bill{dueBills.length === 1 ? '' : 's'} marked due across this workspace</p><div className="ss-bill-due-foot"><span>Records only</span><span>Live fetching unavailable</span></div></article>
+              <article className="ss-bill-due-card"><div className="ss-bill-due-top"><span className="ss-bill-icon"><FileText size={16} /></span><span className="ss-bill-due-label">OPEN ELECTRICITY BILLS</span><span className="ss-bill-due-mark"><Activity size={15} /></span></div><strong>₹{number(dueTotal, 0)}</strong><p>{dueBills.length} bill{dueBills.length === 1 ? '' : 's'} marked due across this workspace</p><div className="ss-bill-due-foot"><span>Records only</span><span>External portal payments</span></div></article>
             </div>
 
             <div className="ss-bill-ledger ss-card">
-              <div className="ss-bill-ledger-head"><div><div className="ss-kicker"><span className="ss-kicker-dot" /> ELECTRICITY LEDGER</div><h3>Provider records</h3><p>Track due amounts, settlements, and transaction references.</p></div><div className="ss-bill-filters" role="group" aria-label="Filter electricity records">{[['all', 'All'], ['due', 'Due'], ['paid', 'Paid'], ['archived', 'Archived']].map(([id, label]) => <button key={id} className={billFilter === id ? 'is-selected' : ''} onClick={() => setBillFilter(id)} aria-pressed={billFilter === id}>{label}</button>)}</div></div>
-              {visibleBills.length === 0 ? <div className="ss-bill-empty"><span><CreditCard size={19} /></span><strong>No {billFilter === 'all' ? '' : billFilter + ' '}bill records yet.</strong><p>Add an electricity statement or connect a bill-pay partner after onboarding.</p><button className="ss-text-action" onClick={() => setBillModal('add')}>Add a bill record <ArrowRight size={14} /></button></div> : <div className="ss-bill-table-scroll"><table className="ss-bill-table"><thead><tr><th>PROVIDER / SITE</th><th>STATE</th><th>BILL REFERENCE</th><th>DUE DATE</th><th>AMOUNT</th><th>STATUS</th><th><span className="ss-visually-hidden">Actions</span></th></tr></thead><tbody>{visibleBills.map((bill) => <tr key={bill.id}>
-                <td><span className="ss-bill-provider-icon"><Zap size={14} /></span><span className="ss-bill-provider-name"><strong>{bill.biller}</strong><small>{bill.site}</small></span></td>
-                <td>{bill.state}</td><td><code>{bill.reference}</code></td><td>{new Date(`${bill.dueDate}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</td><td><strong>₹{number(bill.amount, 0)}</strong></td>
-                <td>{bill.status === 'paid' ? <><span className="ss-bill-status is-paid"><i />Paid</span><small className="ss-bill-paid-meta">{bill.paidDate ? new Date(`${bill.paidDate}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : 'Date not recorded'} · {bill.paymentReference || 'No transaction reference'}</small></> : bill.status === 'void' ? <span className="ss-bill-status is-archived"><i />Archived</span> : <span className={'ss-bill-status ' + (bill.dueDate < new Date().toISOString().slice(0, 10) ? 'is-overdue' : 'is-due')}><i />{bill.dueDate < new Date().toISOString().slice(0, 10) ? 'Overdue' : 'Due'}</span>}</td>
-                <td>{bill.status === 'due' ? <div className="ss-bill-actions">{paymentPortalUrl && <button className="ss-bill-row-action ss-bill-pay-action" onClick={openProviderPortal}>Pay via portal <ExternalLink size={11} /></button>}<button className="ss-bill-row-action" onClick={() => openPaymentRecord(bill)}>Record payment</button><button className="ss-bill-remove" aria-label={'Archive ' + bill.biller + ' bill record'} title="Archive record" onClick={() => archiveRecord(bill)}><X size={12} /></button></div> : bill.status === 'paid' ? <div className="ss-bill-actions"><span className="ss-bill-reference-note"><CheckCircle2 size={14} /> Recorded</span><button className="ss-bill-remove" aria-label={'Archive ' + bill.biller + ' bill record'} title="Archive record" onClick={() => archiveRecord(bill)}><X size={12} /></button></div> : <span className="ss-bill-reference-note">Kept for audit</span>}</td>
-              </tr>)}</tbody></table></div>}
-              <div className="ss-bill-ledger-foot"><span><ShieldCheck size={13} /> Stored in your organization workspace. Payments happen on the provider site; reconcile confirmations here.</span><button onClick={() => canManageWorkspace ? setBillModal('bbps') : setToast('Provider settings are managed by workspace owners and admins.')}>Payment integration details <ArrowRight size={13} /></button></div>
+              <div className="ss-bill-ledger-head"><div><div className="ss-kicker"><span className="ss-kicker-dot" /> ELECTRICITY LEDGER</div><h3>Provider records</h3><p>Track due amounts, settlements, and transaction references.</p></div><div className="ss-bill-filters" role="group" aria-label="Filter electricity records">{[['all', 'All'], ['due', 'Due'], ['paid', 'Paid'], ['archived', 'Archived']].map(([id, label]) => <button type="button" key={id} className={billFilter === id ? 'is-selected' : ''} onClick={() => setBillFilter(id)} aria-pressed={billFilter === id}>{label}</button>)}</div></div>
+              {visibleBills.length === 0 ? <div className="ss-bill-empty"><span><CreditCard size={19} /></span><strong>No {billFilter === 'all' ? '' : billFilter + ' '}bill records yet.</strong><p>Add an electricity statement or connect a bill-pay partner after onboarding.</p><button type="button" className="ss-text-action" onClick={() => { setBillModalError(''); setBillModal('add'); }}>Add a bill record <ArrowRight size={14} /></button></div> : <div className="ss-bill-table-scroll"><table className="ss-bill-table"><thead><tr><th>PROVIDER / SITE</th><th>STATE</th><th>BILL REFERENCE</th><th>DUE DATE</th><th>AMOUNT</th><th>STATUS</th><th><span className="ss-visually-hidden">Actions</span></th></tr></thead><tbody>{visibleBills.map((bill) => {
+                const isOverdue = bill.status === 'due' && String(bill.dueDate || '') < todayIso;
+                const confirmingArchive = confirmArchiveBillId === bill.id;
+                return (
+                  <tr key={bill.id}>
+                    <td><span className="ss-bill-provider-icon"><Zap size={14} /></span><span className="ss-bill-provider-name"><strong>{bill.biller}</strong><small>{bill.site}</small></span></td>
+                    <td>{bill.state}</td><td><code>{bill.reference}</code></td><td>{new Date(`${bill.dueDate}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</td><td><strong>₹{number(bill.amount, 0)}</strong></td>
+                    <td>{bill.status === 'paid' ? <><span className="ss-bill-status is-paid"><i />Paid</span><small className="ss-bill-paid-meta">{bill.paidDate ? new Date(`${bill.paidDate}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : 'Date not recorded'} · {bill.paymentReference || 'No transaction reference'}</small></> : bill.status === 'void' ? <span className="ss-bill-status is-archived"><i />Archived</span> : <span className={'ss-bill-status ' + (isOverdue ? 'is-overdue' : 'is-due')}><i />{isOverdue ? 'Overdue' : 'Due'}</span>}</td>
+                    <td>{bill.status === 'due' ? <div className="ss-bill-actions">{paymentPortalUrl && <button type="button" className="ss-bill-row-action ss-bill-pay-action" onClick={openProviderPortal}>Pay via portal <ExternalLink size={11} /></button>}<button type="button" className="ss-bill-row-action" onClick={() => openPaymentRecord(bill)}>Record payment</button>{confirmingArchive ? <div className="ss-inline-confirm"><button type="button" className="ss-inline-confirm-danger" disabled={billBusy} onClick={() => archiveRecord(bill)}>Archive</button><button type="button" className="ss-inline-confirm-cancel" disabled={billBusy} onClick={() => setConfirmArchiveBillId(null)}>Keep</button></div> : <button type="button" className="ss-bill-remove" aria-label={'Archive ' + bill.biller + ' bill record'} title="Archive record" onClick={() => setConfirmArchiveBillId(bill.id)}><X size={12} /></button>}</div> : bill.status === 'paid' ? <div className="ss-bill-actions"><span className="ss-bill-reference-note"><CheckCircle2 size={14} /> Recorded</span>{confirmingArchive ? <div className="ss-inline-confirm"><button type="button" className="ss-inline-confirm-danger" disabled={billBusy} onClick={() => archiveRecord(bill)}>Archive</button><button type="button" className="ss-inline-confirm-cancel" disabled={billBusy} onClick={() => setConfirmArchiveBillId(null)}>Keep</button></div> : <button type="button" className="ss-bill-remove" aria-label={'Archive ' + bill.biller + ' bill record'} title="Archive record" onClick={() => setConfirmArchiveBillId(bill.id)}><X size={12} /></button>}</div> : <span className="ss-bill-reference-note">Kept for audit</span>}</td>
+                  </tr>
+                );
+              })}</tbody></table></div>}
+              <div className="ss-bill-ledger-foot"><span><ShieldCheck size={13} /> Stored in your organization workspace. Payments happen on the provider site; reconcile confirmations here.</span><button type="button" onClick={() => canManageWorkspace ? (setBillModalError(''), setBillModal('bbps')) : setToast({ text: 'Provider settings are managed by workspace owners and admins.', isError: true })}>Payment integration details <ArrowRight size={13} /></button></div>
             </div>
           </section>}
 
-          <footer className="ss-footer"><button className="ss-brand ss-footer-brand" onClick={() => goToSection('overview')}><span className="ss-brand-mark"><Zap size={15} fill="currentColor" /></span><span><strong>syncspace</strong><small>Energy intelligence</small></span></button><span>Energy, considered.</span><span>{isDemo ? 'Sample facilities · Preview only' : 'Estimates use operating schedules and equipment ratings'}</span></footer>
+          <footer className="ss-footer"><button type="button" className="ss-brand ss-footer-brand" onClick={() => goToSection('overview')}><span className="ss-brand-mark"><Zap size={15} fill="currentColor" /></span><span><strong>syncspace</strong><small>Energy intelligence</small></span></button><span>Energy, considered.</span><span>{isDemo ? 'Sample facilities · Preview only' : 'Estimates use operating schedules and equipment ratings'}</span></footer>
         </div>
       </main>
 
       <nav className={'ss-mobile-nav' + (mobileMoreOpen ? ' is-more-open' : '')} aria-label="Mobile navigation" style={{ gridTemplateColumns: `repeat(${mobilePrimaryNav.length + (mobileMoreNav.length ? 1 : 0)}, minmax(0, 1fr))` }}>
         {mobileMoreOpen && <div className="ss-mobile-more-panel" id="ss-mobile-more-panel" role="group" aria-label="More workspace sections">
-          {mobileMoreNav.map((item) => <button type="button" key={item.id} onClick={() => goToSection(item.id)} className={activeSection === item.id ? 'is-active' : ''}><span>{item.number}</span><strong>{item.id === 'imports' ? 'Schedule import' : item.id === 'simulator' ? 'What-if tools' : item.label}</strong><ArrowRight size={13} /></button>)}
+          {mobileMoreNav.map((item) => {
+            const NavIcon = item.icon;
+            return (
+              <button type="button" key={item.id} onClick={() => goToSection(item.id)} className={activeSection === item.id ? 'is-active' : ''}>
+                <NavIcon size={14} aria-hidden="true" />
+                <strong>{item.id === 'imports' ? 'Schedule import' : item.id === 'simulator' ? 'What-if tools' : item.label}</strong>
+                <ArrowRight size={13} />
+              </button>
+            );
+          })}
         </div>}
         {mobilePrimaryNav.map(({ id, label, icon: Icon }) => <button type="button" key={id} onClick={() => goToSection(id)} className={activeSection === id ? 'is-active' : ''} aria-current={activeSection === id ? 'page' : undefined}><span className="ss-mobile-nav-icon"><Icon size={15} strokeWidth={1.7} /></span><span className="ss-mobile-nav-label">{label}</span></button>)}
         {mobileMoreNav.length > 0 && <button type="button" className={'ss-mobile-nav-more' + (mobileMoreOpen || mobileMoreNav.some((item) => item.id === activeSection) ? ' is-active' : '')} onClick={() => setMobileMoreOpen((open) => !open)} aria-expanded={mobileMoreOpen} aria-controls="ss-mobile-more-panel"><span className="ss-mobile-nav-icon"><MoreHorizontal size={16} /></span><span className="ss-mobile-nav-label">More</span></button>}
@@ -1170,15 +1299,15 @@ export default function EnergyWorkspace({
               </select>
             </label>
             <label className="ss-form-field"><span>ROOM SIZE (m² / sq. meters)</span>
-              <input type="number" min="1" max="100000" step="any" required value={zoneDraft.area_sqm || '50'} onChange={(event) => setZoneDraft({ ...zoneDraft, area_sqm: event.target.value })} placeholder="50" />
+              <input type="number" min="1" max="100000" step="any" required value={zoneDraft.area_sqm} onChange={(event) => setZoneDraft({ ...zoneDraft, area_sqm: event.target.value })} placeholder="50" />
             </label>
             <div className="ss-zone-equipment ss-field-wide">
               <div className="ss-zone-equipment-head"><span>APPLIANCES IN THIS ROOM</span><button type="button" disabled={zoneDraft.appliances.length >= 50} onClick={addEquipmentRow}><Plus size={12} /> Add appliance</button></div>
-              {zoneDraft.appliances.map((appliance, index) => <div className="ss-zone-equipment-row" key={index}>
+              {zoneDraft.appliances.map((appliance, index) => <div className="ss-zone-equipment-row" key={appliance._key || index}>
                 {applianceTemplates && applianceTemplates.length > 0 && (
-                  <label className="ss-form-field ss-field-wide" style={{ marginBottom: '6px' }}>
+                  <label className="ss-form-field ss-field-wide ss-zone-preset-field">
                     <span>QUICK-PICK A COMMON APPLIANCE (OPTIONAL)</span>
-                    <select defaultValue="" onChange={(e) => { applyTemplateToAppliance(index, e.target.value); e.target.value = ''; }}>
+                    <select value="" onChange={(e) => { applyTemplateToAppliance(index, e.target.value); }}>
                       <option value="" disabled>Choose a preset (AC, fan, light, computer)...</option>
                       {applianceTemplates.map((t) => (
                         <option key={t.id} value={t.id}>{t.name} ({t.power_watts}W)</option>
@@ -1200,13 +1329,13 @@ export default function EnergyWorkspace({
         </section>
       </div>}
 
-      {organizationModal && <div className="ss-modal-backdrop ss-form-backdrop" onClick={() => setOrganizationModal(false)}>
+      {organizationModal && <div className="ss-modal-backdrop ss-form-backdrop" onClick={() => !orgBusy && setOrganizationModal(false)}>
         <section className="ss-form-modal" role="dialog" aria-modal="true" aria-labelledby="ss-org-modal-title" onClick={(event) => event.stopPropagation()}>
-          <div className="ss-modal-heading"><span className="ss-form-modal-icon"><Building2 size={17} /></span><button className="ss-icon-button" aria-label="Close workspace settings" onClick={() => setOrganizationModal(false)}><X size={17} /></button></div>
+          <div className="ss-modal-heading"><span className="ss-form-modal-icon"><Building2 size={17} /></span><button type="button" className="ss-icon-button" aria-label="Close workspace settings" disabled={orgBusy} onClick={() => setOrganizationModal(false)}><X size={17} /></button></div>
           <div className="ss-modal-copy"><div className="ss-kicker"><span className="ss-kicker-dot" /> WORKSPACE SETTINGS</div><h2 id="ss-org-modal-title">Rates &amp; open <em>hours.</em></h2><p>Set your electricity price per unit and normal daily open hours so estimates match your real bills.</p></div>
           <form className="ss-form-grid" onSubmit={saveOrganization}>
-            <label className="ss-form-field ss-field-wide"><span>ORGANIZATION NAME</span><input value={organizationDraft.name} maxLength="64" required onChange={(event) => setOrganizationDraft({ ...organizationDraft, name: event.target.value })} placeholder="Your organization" /></label>
-            <label className="ss-form-field"><span>ORGANIZATION TYPE</span><select value={organizationDraft.type} onChange={(event) => setOrganizationDraft({ ...organizationDraft, type: event.target.value })}>{ORGANIZATION_TYPES.map((type) => <option key={type}>{type}</option>)}</select></label>
+            <label className="ss-form-field ss-field-wide"><span>ORGANIZATION NAME</span><input value={organizationDraft.name} minLength="2" maxLength="120" required onChange={(event) => setOrganizationDraft({ ...organizationDraft, name: event.target.value })} placeholder="Your organization" /></label>
+            <label className="ss-form-field"><span>ORGANIZATION TYPE</span><select value={organizationDraft.type} onChange={(event) => setOrganizationDraft({ ...organizationDraft, type: event.target.value })}>{orgTypeOptions.map((type) => <option key={type}>{type}</option>)}</select></label>
             <label className="ss-form-field"><span>STATE / TERRITORY</span><select value={organizationDraft.state} onChange={(event) => setOrganizationDraft({ ...organizationDraft, state: event.target.value })}>{INDIAN_STATES.map((state) => <option key={state}>{state}</option>)}</select></label>
             <label className="ss-form-field"><span>ELECTRICITY RATE TYPE</span><select value={organizationDraft.tariffMode || 'flat'} onChange={(event) => setOrganizationDraft({ ...organizationDraft, tariffMode: event.target.value })}><option value="flat">Fixed rate all day</option><option value="time_of_use">Different peak &amp; off-peak rates</option></select></label>
             <label className="ss-form-field"><span>PRICE PER UNIT (₹/kWh)</span><input type="number" min="0" max="1000" step="0.01" required value={organizationDraft.flatTariffRate ?? organizationDraft.tariffRate} onChange={(event) => setOrganizationDraft({ ...organizationDraft, flatTariffRate: event.target.value })} /></label>
@@ -1219,37 +1348,39 @@ export default function EnergyWorkspace({
             </>}
             <label className="ss-form-field"><span>CARBON FACTOR (kg CO₂/unit)</span><input type="number" min="0" max="3" step="0.01" required value={organizationDraft.carbonFactor} onChange={(event) => setOrganizationDraft({ ...organizationDraft, carbonFactor: event.target.value })} /></label>
             <label className="ss-form-field"><span>NORMAL OPEN HOURS / DAY</span><input type="number" min="0.5" max="24" step="0.5" required value={organizationDraft.operatingHours} onChange={(event) => setOrganizationDraft({ ...organizationDraft, operatingHours: event.target.value })} /></label>
+            {orgError && <div className="ss-auth-error ss-field-wide" role="alert">{orgError}</div>}
             <div className="ss-form-note ss-field-wide"><MapPin size={14} /> Check your monthly electricity bill to find your exact price per unit (₹/kWh). Default India grid carbon factor is 0.82.</div>
-            <div className="ss-form-actions ss-field-wide"><button type="button" className="ss-button ss-button-quiet" onClick={() => setOrganizationModal(false)}>Cancel</button><button type="submit" className="ss-button ss-button-primary">Save settings <ArrowRight size={14} /></button></div>
+            <div className="ss-form-actions ss-field-wide"><button type="button" className="ss-button ss-button-quiet" disabled={orgBusy} onClick={() => setOrganizationModal(false)}>Cancel</button><button type="submit" className="ss-button ss-button-primary" disabled={orgBusy}>{orgBusy ? 'Saving…' : 'Save settings'} <ArrowRight size={14} /></button></div>
           </form>
         </section>
       </div>}
 
-      {teamModal && <div className="ss-modal-backdrop ss-form-backdrop" onClick={() => setTeamModal(false)}>
+      {teamModal && <div className="ss-modal-backdrop ss-form-backdrop" onClick={() => !teamBusy && setTeamModal(false)}>
         <section className="ss-form-modal ss-team-modal" role="dialog" aria-modal="true" aria-labelledby="ss-team-title" onClick={(event) => event.stopPropagation()}>
-          <div className="ss-modal-heading"><span className="ss-form-modal-icon"><Users size={17} /></span><button className="ss-icon-button" aria-label="Close team settings" onClick={() => setTeamModal(false)}><X size={17} /></button></div>
-          <div className="ss-modal-copy"><div className="ss-kicker"><span className="ss-kicker-dot" /> PEOPLE & PERMISSIONS</div><h2 id="ss-team-title">The right people.<br /><em>The right access.</em></h2><p>{isDemo ? 'Sample organization roles show how the owner, manager and staff hierarchy works. Team changes are disabled in this assignment demo.' : <>Invite teammates into {organization.name}. Invitations expire after seven days. Copy the link once it appears and share it with the invited email address.</>}</p></div>
+          <div className="ss-modal-heading"><span className="ss-form-modal-icon"><Users size={17} /></span><button type="button" className="ss-icon-button" aria-label="Close team settings" disabled={teamBusy} onClick={() => setTeamModal(false)}><X size={17} /></button></div>
+          <div className="ss-modal-copy"><div className="ss-kicker"><span className="ss-kicker-dot" /> PEOPLE &amp; PERMISSIONS</div><h2 id="ss-team-title">The right people.<br /><em>The right access.</em></h2><p>{isDemo ? 'Sample organization roles show how the owner, manager and staff hierarchy works. Team changes are disabled in read-only Sample Demo mode.' : <>Invite teammates into {organization.name}. Invitations expire after seven days. Copy the link once it appears and share it with the invited email address.</>}</p></div>
           <form className="ss-team-invite-form" onSubmit={inviteTeamMember}>
-            <label className="ss-form-field"><span>WORK EMAIL</span><input type="email" required maxLength="254" value={inviteDraft.email} onChange={(event) => setInviteDraft({ ...inviteDraft, email: event.target.value })} placeholder="teammate@organization.com" /></label>
-            <label className="ss-form-field"><span>ROLE</span><select value={inviteDraft.role} onChange={(event) => setInviteDraft({ ...inviteDraft, role: event.target.value })}>{role === 'owner' && <option value="admin">Admin</option>}<option value="manager">Manager</option><option value="staff">Staff</option></select></label>
+            <label className="ss-form-field"><span>WORK EMAIL</span><input type="email" required maxLength="254" disabled={teamBusy || isDemo} value={inviteDraft.email} onChange={(event) => setInviteDraft({ ...inviteDraft, email: event.target.value })} placeholder="teammate@organization.com" /></label>
+            <label className="ss-form-field"><span>ROLE</span><select disabled={teamBusy || isDemo} value={inviteDraft.role} onChange={(event) => setInviteDraft({ ...inviteDraft, role: event.target.value })}>{role === 'owner' && <option value="admin">Admin</option>}<option value="manager">Manager</option><option value="staff">Staff</option></select></label>
             <button className="ss-button ss-button-primary" type="submit" disabled={teamBusy || isDemo}><UserPlus size={14} />{isDemo ? 'Read-only demo' : teamBusy ? 'Creating link…' : 'Create invitation'}</button>
           </form>
-          {inviteLink && <div className="ss-invite-link-card"><div><strong>Invitation link created</strong><small>It works for the invited email and expires in seven days.</small><input readOnly value={inviteLink} aria-label="Invitation link" onFocus={(event) => event.target.select()} /></div><button className="ss-button ss-button-quiet" onClick={copyInvite}><Copy size={14} /> Copy link</button></div>}
+          {inviteLink && <div className="ss-invite-link-card"><div><strong>Invitation link created</strong><small>It works for the invited email and expires in seven days.</small><input readOnly value={inviteLink} aria-label="Invitation link" onFocus={(event) => event.target.select()} /></div><button type="button" className="ss-button ss-button-quiet" onClick={copyInvite}><Copy size={14} /> Copy link</button></div>}
           {teamError && <div className="ss-auth-error ss-team-error" role="alert">{teamError}</div>}
           <div className="ss-team-list-heading"><span>TEAM MEMBERS</span><small>{teamMembers.filter((member) => member.is_active).length} active</small></div>
           {teamLoading ? <div className="ss-team-empty">Loading workspace access…</div> : <div className="ss-team-list">{teamMembers.map((member) => {
             const self = member.user.id === user.id;
             const protectedAdmin = role === 'admin' && member.role === 'admin';
-            return <div className="ss-team-row" key={member.id}><span className="ss-team-avatar">{member.user.full_name.charAt(0).toUpperCase()}</span><span className="ss-team-person"><strong>{member.user.full_name}{self ? ' · you' : ''}</strong><small>{member.user.email}</small></span>{!member.is_active ? <span className="ss-role-badge is-suspended">suspended</span> : member.role === 'owner' || protectedAdmin || self ? <span className={'ss-role-badge is-' + member.role}>{member.role}</span> : <><select aria-label={'Role for ' + member.user.full_name} value={member.role} disabled={isDemo} onChange={(event) => changeMemberRole(member, event.target.value)}><option value="manager">Manager</option><option value="staff">Staff</option>{role === 'owner' && <option value="admin">Admin</option>}</select><button className="ss-team-remove" disabled={isDemo} onClick={() => removeMember(member)} aria-label={'Remove ' + member.user.full_name} title="Remove access"><X size={13} /></button></>}</div>;
+            const confirmingRemove = confirmRemoveMemberId === member.id;
+            return <div className="ss-team-row" key={member.id}><span className="ss-team-avatar">{member.user.full_name.charAt(0).toUpperCase()}</span><span className="ss-team-person"><strong>{member.user.full_name}{self ? ' · you' : ''}</strong><small>{member.user.email}</small></span>{!member.is_active ? <span className="ss-role-badge is-suspended">suspended</span> : member.role === 'owner' || protectedAdmin || self ? <span className={'ss-role-badge is-' + member.role}>{member.role}</span> : <><select aria-label={'Role for ' + member.user.full_name} value={member.role} disabled={isDemo || teamBusy} onChange={(event) => changeMemberRole(member, event.target.value)}><option value="manager">Manager</option><option value="staff">Staff</option>{role === 'owner' && <option value="admin">Admin</option>}</select>{confirmingRemove ? <div className="ss-inline-confirm"><button type="button" className="ss-inline-confirm-danger" disabled={teamBusy} onClick={() => removeMember(member)}>Remove</button><button type="button" className="ss-inline-confirm-cancel" disabled={teamBusy} onClick={() => setConfirmRemoveMemberId(null)}>Keep</button></div> : <button type="button" className="ss-team-remove" disabled={isDemo || teamBusy} onClick={() => setConfirmRemoveMemberId(member.id)} aria-label={'Remove ' + member.user.full_name} title="Remove access"><X size={13} /></button>}</>}</div>;
           })}</div>}
-          {teamInvitations.length > 0 && <><div className="ss-team-list-heading ss-invites-heading"><span>PENDING INVITATIONS</span><small>{teamInvitations.length}</small></div><div className="ss-team-list">{teamInvitations.map((invitation) => <div className="ss-team-row" key={invitation.id}><span className="ss-team-avatar is-invite"><Mail size={14} /></span><span className="ss-team-person"><strong>{invitation.email}</strong><small>{invitation.role} · expires {new Date(invitation.expires_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}</small></span><span className="ss-role-badge is-pending">pending</span><button className="ss-team-remove" onClick={() => cancelInvitation(invitation)} aria-label={'Revoke invitation to ' + invitation.email} title="Revoke invitation"><X size={13} /></button></div>)}</div></>}
+          {teamInvitations.length > 0 && <><div className="ss-team-list-heading ss-invites-heading"><span>PENDING INVITATIONS</span><small>{teamInvitations.length}</small></div><div className="ss-team-list">{teamInvitations.map((invitation) => <div className="ss-team-row" key={invitation.id}><span className="ss-team-avatar is-invite"><Mail size={14} /></span><span className="ss-team-person"><strong>{invitation.email}</strong><small>{invitation.role} · expires {new Date(invitation.expires_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}</small></span><span className="ss-role-badge is-pending">pending</span><button type="button" className="ss-team-remove" onClick={() => cancelInvitation(invitation)} aria-label={'Revoke invitation to ' + invitation.email} title="Revoke invitation"><X size={13} /></button></div>)}</div></>}
           <div className="ss-team-permission-note"><ShieldCheck size={14} /><span>Owner manages admins. Admin manages managers and staff. Managers maintain facilities and bill records. Staff can view energy performance.</span></div>
         </section>
       </div>}
 
-      {billModal && <div className="ss-modal-backdrop ss-form-backdrop" onClick={() => setBillModal('')}>
+      {billModal && <div className="ss-modal-backdrop ss-form-backdrop" onClick={() => !billBusy && setBillModal('')}>
         {billModal === 'add' && <section className="ss-form-modal" role="dialog" aria-modal="true" aria-labelledby="ss-add-bill-title" onClick={(event) => event.stopPropagation()}>
-          <div className="ss-modal-heading"><span className="ss-form-modal-icon"><FileText size={17} /></span><button className="ss-icon-button" aria-label="Close add bill" onClick={() => setBillModal('')}><X size={17} /></button></div>
+          <div className="ss-modal-heading"><span className="ss-form-modal-icon"><FileText size={17} /></span><button type="button" className="ss-icon-button" aria-label="Close add bill" disabled={billBusy} onClick={() => setBillModal('')}><X size={17} /></button></div>
           <div className="ss-modal-copy"><div className="ss-kicker"><span className="ss-kicker-dot" /> ORGANIZATION LEDGER</div><h2 id="ss-add-bill-title">Add a bill.</h2><p>Log an electricity statement from a state utility or private provider. This does not fetch a live bill.</p></div>
           <form className="ss-form-grid" onSubmit={addBillRecord}>
             <label className="ss-form-field ss-field-wide"><span>STATE / UNION TERRITORY</span><select value={newBill.state} onChange={(event) => setNewBill({ ...newBill, state: event.target.value, providerKey: '', biller: '', customBiller: '' })}>{INDIAN_STATES.map((state) => <option key={state}>{state}</option>)}</select></label>
@@ -1257,40 +1388,43 @@ export default function EnergyWorkspace({
             {selectedProvider && <div className="ss-provider-info ss-field-wide"><span>{selectedProvider.kind}</span><p>{selectedProvider.coverage}</p></div>}
             {newBill.providerKey === '__other' && <label className="ss-form-field ss-field-wide"><span>PROVIDER NAME AS SHOWN ON YOUR BILL</span><input value={newBill.customBiller} maxLength="120" required onChange={(event) => setNewBill({ ...newBill, customBiller: event.target.value })} placeholder="Enter the exact electricity provider name" /></label>}
             <div className="ss-form-note ss-provider-sources ss-field-wide"><ShieldCheck size={14} /><span>Utilities are grouped by state and licensed service area. Match the name on your bill; boundaries and supported billers can vary. Sources: {ELECTRICITY_DIRECTORY_SOURCES.map((source, index) => <span key={source.url}>{index > 0 ? ' · ' : ''}<a href={source.url} target="_blank" rel="noreferrer">{source.label}</a></span>)}</span></div>
-            <label className="ss-form-field"><span>SITE / FACILITY</span><input value={newBill.site} maxLength="64" onChange={(event) => setNewBill({ ...newBill, site: event.target.value })} placeholder="Building or site name" /></label>
-            <label className="ss-form-field"><span>BILL REFERENCE</span><input value={newBill.reference} maxLength="40" onChange={(event) => setNewBill({ ...newBill, reference: event.target.value })} placeholder="Use a masked reference" /></label>
+            <label className="ss-form-field"><span>SITE / FACILITY</span><input value={newBill.site} maxLength="120" onChange={(event) => setNewBill({ ...newBill, site: event.target.value })} placeholder="Building or site name" /></label>
+            <label className="ss-form-field"><span>BILL REFERENCE</span><input value={newBill.reference} maxLength="64" onChange={(event) => setNewBill({ ...newBill, reference: event.target.value })} placeholder="Use a masked reference" /></label>
             <label className="ss-form-field"><span>AMOUNT · ₹</span><input type="number" min="0.01" step="0.01" required value={newBill.amount} onChange={(event) => setNewBill({ ...newBill, amount: event.target.value })} placeholder="0.00" /></label>
             <label className="ss-form-field"><span>DUE DATE</span><input type="date" required value={newBill.dueDate} onChange={(event) => setNewBill({ ...newBill, dueDate: event.target.value })} /></label>
+            {billModalError && <div className="ss-auth-error ss-field-wide" role="alert">{billModalError}</div>}
             <div className="ss-form-note ss-field-wide"><ShieldCheck size={14} /> This record is stored for your organization. Use a masked bill reference; don’t add full consumer account numbers.</div>
-            <div className="ss-form-actions ss-field-wide"><button type="button" className="ss-button ss-button-quiet" onClick={() => setBillModal('')}>Cancel</button><button type="submit" className="ss-button ss-button-primary">Add record <ArrowRight size={14} /></button></div>
+            <div className="ss-form-actions ss-field-wide"><button type="button" className="ss-button ss-button-quiet" disabled={billBusy} onClick={() => setBillModal('')}>Cancel</button><button type="submit" className="ss-button ss-button-primary" disabled={billBusy}>{billBusy ? 'Adding…' : 'Add record'} <ArrowRight size={14} /></button></div>
           </form>
         </section>}
 
         {billModal === 'payment' && editingBill && <section className="ss-form-modal" role="dialog" aria-modal="true" aria-labelledby="ss-payment-title" onClick={(event) => event.stopPropagation()}>
-          <div className="ss-modal-heading"><span className="ss-form-modal-icon"><CreditCard size={17} /></span><button className="ss-icon-button" aria-label="Close payment record" onClick={() => setBillModal('')}><X size={17} /></button></div>
+          <div className="ss-modal-heading"><span className="ss-form-modal-icon"><CreditCard size={17} /></span><button type="button" className="ss-icon-button" aria-label="Close payment record" disabled={billBusy} onClick={() => setBillModal('')}><X size={17} /></button></div>
           <div className="ss-modal-copy"><div className="ss-kicker"><span className="ss-kicker-dot" /> EXTERNAL PAYMENT RECORD</div><h2 id="ss-payment-title">Reconcile this bill.</h2><p>After you have paid using your electricity provider or bank, add its transaction reference to this ledger.</p></div>
           <div className="ss-payment-confirm"><span>{editingBill.biller}</span><strong>₹{number(editingBill.amount, 2)}</strong><small>{editingBill.site} · {editingBill.reference}</small></div>
           <form className="ss-form-grid" onSubmit={recordExternalPayment}>
-            <label className="ss-form-field ss-field-wide"><span>PROVIDER TRANSACTION REFERENCE</span><input required value={paymentReference} maxLength="80" onChange={(event) => setPaymentReference(event.target.value)} placeholder="Reference shown by your provider" /></label>
+            <label className="ss-form-field ss-field-wide"><span>PROVIDER TRANSACTION REFERENCE</span><input required value={paymentReference} maxLength="120" onChange={(event) => setPaymentReference(event.target.value)} placeholder="Reference shown by your provider" /></label>
+            {billModalError && <div className="ss-auth-error ss-field-wide" role="alert">{billModalError}</div>}
             <div className="ss-form-note ss-payment-notice ss-field-wide"><CircleHelp size={14} /> This only records an external payment. No funds move through SyncSpace.</div>
-            <div className="ss-form-actions ss-field-wide"><button type="button" className="ss-button ss-button-quiet" onClick={() => setBillModal('')}>Cancel</button><button type="submit" className="ss-button ss-button-primary">Save payment record <Check size={14} /></button></div>
+            <div className="ss-form-actions ss-field-wide"><button type="button" className="ss-button ss-button-quiet" disabled={billBusy} onClick={() => setBillModal('')}>Cancel</button><button type="submit" className="ss-button ss-button-primary" disabled={billBusy}>{billBusy ? 'Saving…' : 'Save payment record'} <Check size={14} /></button></div>
           </form>
         </section>}
 
         {billModal === 'bbps' && <section className="ss-form-modal" role="dialog" aria-modal="true" aria-labelledby="ss-bbps-modal-title" onClick={(event) => event.stopPropagation()}>
-          <div className="ss-modal-heading"><span className="ss-form-modal-icon"><CreditCard size={17} /></span><button className="ss-icon-button" aria-label="Close bill-pay setup" onClick={() => setBillModal('')}><X size={17} /></button></div>
+          <div className="ss-modal-heading"><span className="ss-form-modal-icon"><CreditCard size={17} /></span><button type="button" className="ss-icon-button" aria-label="Close bill-pay setup" disabled={billBusy} onClick={() => setBillModal('')}><X size={17} /></button></div>
           <div className="ss-modal-copy"><div className="ss-kicker"><span className="ss-kicker-dot" /> INDIA · BBPS</div><h2 id="ss-bbps-modal-title">Connect bill pay.</h2><p>Use the provider-hosted payment experience after your organization completes BBPS onboarding. SyncSpace opens its link in a new tab.</p></div>
           <label className="ss-form-field ss-bbps-partner-field"><span>PREFERRED BILL-PAY PARTNER</span><select value={bbpsPartner} onChange={(event) => setBbpsPartner(event.target.value)}><option>Setu</option><option>Other BBPOU</option></select></label>
           <label className="ss-form-field ss-bbps-partner-field"><span>PROVIDER-HOSTED BILL-PAY URL · OPTIONAL</span><input type="url" value={portalDraft} onChange={(event) => setPortalDraft(event.target.value)} placeholder="https://… · URL supplied by your onboarded partner" /></label>
+          {billModalError && <div className="ss-auth-error ss-field-wide" role="alert">{billModalError}</div>}
           <div className="ss-bbps-steps"><div><span>01</span><p>Complete business and agent onboarding with the BBPS partner.</p></div><div><span>02</span><p>Get an official hosted bill-pay URL from the partner and save it here over HTTPS.</p></div><div><span>03</span><p>Pay on the partner’s site, then reconcile the confirmation reference in this ledger.</p></div></div>
           <div className="ss-form-note ss-bbps-notice"><ShieldCheck size={14} /> The link is stored in your organization profile. Payments happen on the partner site; provider confirmations still need to be reconciled here.</div>
-          <div className="ss-form-actions ss-bbps-actions"><a className="ss-template-link" href="https://docs.setu.co/payments/billpay/pre-built-screens/quickstart/website" target="_blank" rel="noreferrer">Read Setu hosted-screen setup <ExternalLink size={13} /></a><button className="ss-button ss-button-primary" onClick={saveBbpsSetup}>Save provider link <ArrowRight size={14} /></button></div>
+          <div className="ss-form-actions ss-bbps-actions"><a className="ss-template-link" href="https://docs.setu.co/payments/billpay/pre-built-screens/quickstart/website" target="_blank" rel="noreferrer">Read Setu hosted-screen setup <ExternalLink size={13} /></a><button type="button" className="ss-button ss-button-primary" disabled={billBusy} onClick={saveBbpsSetup}>{billBusy ? 'Saving…' : 'Save provider link'} <ArrowRight size={14} /></button></div>
         </section>}
       </div>}
 
       {methodologyOpen && <div className="ss-modal-backdrop ss-methodology-backdrop" onClick={() => setMethodologyOpen(false)}>
         <section className="ss-form-modal ss-methodology-modal" role="dialog" aria-modal="true" aria-labelledby="ss-method-title" onClick={(event) => event.stopPropagation()}>
-          <div className="ss-modal-heading"><span className="ss-form-modal-icon"><Activity size={17} /></span><button className="ss-icon-button" aria-label="Close how numbers are calculated" onClick={() => setMethodologyOpen(false)}><X size={17} /></button></div>
+          <div className="ss-modal-heading"><span className="ss-form-modal-icon"><Activity size={17} /></span><button type="button" className="ss-icon-button" aria-label="Close how numbers are calculated" onClick={() => setMethodologyOpen(false)}><X size={17} /></button></div>
           <div className="ss-modal-copy"><div className="ss-kicker"><span className="ss-kicker-dot" /> PLAIN-ENGLISH MATH</div><h2 id="ss-method-title">How your numbers are calculated.</h2><p>Here is how SyncSpace turns your appliances and room timetables into simple daily estimates.</p></div>
           <div className="ss-model-equation"><span>REAL RUNNING POWER</span><strong>(Appliance Watts × Avg. Usage) ÷ 1,000</strong><i>kW</i></div>
           <div className="ss-model-equation"><span>ESTIMATED DAILY WASTE</span><strong>(Running kW − Idle kW) × Unscheduled Hours</strong><i>units (kWh)/day</i></div>
@@ -1304,25 +1438,32 @@ export default function EnergyWorkspace({
         <section className="ss-room-drawer" role="dialog" aria-modal="true" aria-labelledby="ss-drawer-title" onClick={(event) => event.stopPropagation()}>
           <div className="ss-drawer-top">
             <span className="ss-kicker"><span className="ss-kicker-dot" /> ROOM DETAILS</span>
-            <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+            <div className="ss-drawer-top-actions">
               {canManageFacilities && (
                 <>
-                  <button type="button" className="ss-btn-subtle" style={{ fontSize: '11px', padding: '4px 8px' }} onClick={() => setEditingRoomMeta((v) => !v)} disabled={drawerBusy}>
+                  <button type="button" className="ss-btn-subtle" onClick={() => setEditingRoomMeta((v) => !v)} disabled={drawerBusy}>
                     {editingRoomMeta ? 'Cancel edit' : 'Edit room'}
                   </button>
-                  <button type="button" className="ss-icon-button" aria-label="Delete room" title="Delete room" onClick={handleRemoveRoom} disabled={drawerBusy} style={{ color: '#b54724' }}>
-                    <Trash2 size={15} />
-                  </button>
+                  {confirmDeleteRoom ? (
+                    <div className="ss-inline-confirm">
+                      <button type="button" className="ss-inline-confirm-danger" onClick={handleRemoveRoom} disabled={drawerBusy}>Confirm delete</button>
+                      <button type="button" className="ss-inline-confirm-cancel" onClick={() => setConfirmDeleteRoom(false)} disabled={drawerBusy}>Keep</button>
+                    </div>
+                  ) : (
+                    <button type="button" className="ss-icon-button ss-icon-danger" aria-label="Delete room" title="Delete room" onClick={() => setConfirmDeleteRoom(true)} disabled={drawerBusy}>
+                      <Trash2 size={15} />
+                    </button>
+                  )}
                 </>
               )}
-              <button className="ss-icon-button" aria-label="Close room details" onClick={closeRoomDrawer}><X size={17} /></button>
+              <button type="button" className="ss-icon-button" aria-label="Close room details" disabled={drawerBusy} onClick={closeRoomDrawer}><X size={17} /></button>
             </div>
           </div>
 
           {editingRoomMeta ? (
-            <form onSubmit={handleSaveRoomMeta} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', margin: '10px 0 14px', padding: '12px', background: '#f5f5ee', borderRadius: '8px' }}>
-              <label className="ss-form-field"><span>ROOM NAME</span><input required value={roomMetaDraft.name} onChange={(e) => setRoomMetaDraft({ ...roomMetaDraft, name: e.target.value })} /></label>
-              <label className="ss-form-field"><span>FLOOR / BLOCK</span><input required value={roomMetaDraft.block} onChange={(e) => setRoomMetaDraft({ ...roomMetaDraft, block: e.target.value })} /></label>
+            <form onSubmit={handleSaveRoomMeta} className="ss-drawer-meta-form">
+              <label className="ss-form-field"><span>ROOM NAME</span><input required minLength="1" maxLength="120" value={roomMetaDraft.name} onChange={(e) => setRoomMetaDraft({ ...roomMetaDraft, name: e.target.value })} /></label>
+              <label className="ss-form-field"><span>FLOOR / BLOCK</span><input required minLength="1" maxLength="120" value={roomMetaDraft.block} onChange={(e) => setRoomMetaDraft({ ...roomMetaDraft, block: e.target.value })} /></label>
               <label className="ss-form-field"><span>ROOM TYPE</span>
                 <select value={roomMetaDraft.zone_type} onChange={(e) => setRoomMetaDraft({ ...roomMetaDraft, zone_type: e.target.value })}>
                   <option value="office">Office</option>
@@ -1338,7 +1479,7 @@ export default function EnergyWorkspace({
                 </select>
               </label>
               <label className="ss-form-field"><span>SIZE (m²)</span><input type="number" min="1" step="any" required value={roomMetaDraft.area_sqm} onChange={(e) => setRoomMetaDraft({ ...roomMetaDraft, area_sqm: e.target.value })} /></label>
-              <div style={{ gridColumn: 'span 2', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+              <div className="ss-drawer-meta-actions">
                 <button type="submit" className="ss-button ss-button-primary" disabled={drawerBusy}>{drawerBusy ? 'Saving…' : 'Save changes'}</button>
               </div>
             </form>
@@ -1356,19 +1497,19 @@ export default function EnergyWorkspace({
                 <strong>{appliance.name}</strong>
                 <span>{number(appliance.power_watts, 0)} W · Avg {Math.round((appliance.load_factor ?? 1) * 100)}% · {number(appliance.standby_watts ?? 0, 0)} W idle</span>
                 {canManageFacilities && appliance.id && (
-                  <button type="button" className="ss-icon-button" aria-label={`Remove ${appliance.name}`} title="Remove appliance" onClick={() => handleDrawerDeleteAppliance(appliance.id)} disabled={drawerBusy} style={{ marginLeft: 'auto', color: '#943216' }}>
+                  <button type="button" className="ss-icon-button ss-icon-danger ss-row-end-btn" aria-label={`Remove ${appliance.name}`} title="Remove appliance" onClick={() => handleDrawerDeleteAppliance(appliance.id)} disabled={drawerBusy}>
                     <X size={13} />
                   </button>
                 )}
               </div>
             ))}
             {canManageFacilities && (
-              <form onSubmit={handleDrawerAddAppliance} style={{ display: 'grid', gridTemplateColumns: '1fr 80px 70px 70px auto', gap: '6px', marginTop: '10px', alignItems: 'end' }}>
-                <input required placeholder="Appliance name" value={newAppliance.name} onChange={(e) => setNewAppliance({ ...newAppliance, name: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', borderRadius: '6px', border: '1px solid #d5d8cb' }} />
-                <input type="number" required min="1" step="any" placeholder="Watts" title="Power rating in Watts" value={newAppliance.power_watts} onChange={(e) => setNewAppliance({ ...newAppliance, power_watts: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', borderRadius: '6px', border: '1px solid #d5d8cb' }} />
-                <input type="number" required min="0.05" max="1" step="0.05" placeholder="Usage" title="Average usage (1 = full power, 0.6 = cycles like AC)" value={newAppliance.load_factor} onChange={(e) => setNewAppliance({ ...newAppliance, load_factor: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', borderRadius: '6px', border: '1px solid #d5d8cb' }} />
-                <input type="number" required min="0" step="any" placeholder="Idle W" title="Idle/standby Watts when sleeping" value={newAppliance.standby_watts} onChange={(e) => setNewAppliance({ ...newAppliance, standby_watts: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', borderRadius: '6px', border: '1px solid #d5d8cb' }} />
-                <button type="submit" className="ss-btn-subtle" style={{ padding: '6px 10px', fontSize: '11px' }} disabled={drawerBusy}><Plus size={12} /> Add</button>
+              <form onSubmit={handleDrawerAddAppliance} className="ss-drawer-inline-form">
+                <input required placeholder="Appliance name" value={newAppliance.name} onChange={(e) => setNewAppliance({ ...newAppliance, name: e.target.value })} />
+                <input type="number" required min="1" step="any" placeholder="Watts" title="Power rating in Watts" value={newAppliance.power_watts} onChange={(e) => setNewAppliance({ ...newAppliance, power_watts: e.target.value })} />
+                <input type="number" required min="0.05" max="1" step="0.05" placeholder="Usage" title="Average usage (1 = full power, 0.6 = cycles like AC)" value={newAppliance.load_factor} onChange={(e) => setNewAppliance({ ...newAppliance, load_factor: e.target.value })} />
+                <input type="number" required min="0" step="any" placeholder="Idle W" title="Idle/standby Watts when sleeping" value={newAppliance.standby_watts} onChange={(e) => setNewAppliance({ ...newAppliance, standby_watts: e.target.value })} />
+                <button type="submit" className="ss-btn-subtle" disabled={drawerBusy}><Plus size={12} /> Add</button>
               </form>
             )}
           </div>
@@ -1380,27 +1521,27 @@ export default function EnergyWorkspace({
                 <span>{String(schedule.day_of_week || 'Day').slice(0, 3)}</span>
                 <strong>{String(schedule.start_time).slice(0, 5)} — {String(schedule.end_time).slice(0, 5)}</strong>
                 {canManageFacilities && schedule.id && (
-                  <button type="button" className="ss-icon-button" aria-label="Delete schedule slot" title="Remove slot" onClick={() => handleDrawerDeleteSchedule(schedule.id)} disabled={drawerBusy} style={{ marginLeft: 'auto', color: '#943216' }}>
+                  <button type="button" className="ss-icon-button ss-icon-danger ss-row-end-btn" aria-label="Delete schedule slot" title="Remove slot" onClick={() => handleDrawerDeleteSchedule(schedule.id)} disabled={drawerBusy}>
                     <X size={13} />
                   </button>
                 )}
               </div>
             ))}
             {canManageFacilities && (
-              <form onSubmit={handleDrawerAddSchedule} style={{ display: 'grid', gridTemplateColumns: '1fr 90px 90px auto', gap: '6px', marginTop: '10px', alignItems: 'center' }}>
-                <select value={newSchedule.day_of_week} onChange={(e) => setNewSchedule({ ...newSchedule, day_of_week: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', borderRadius: '6px', border: '1px solid #d5d8cb' }}>
+              <form onSubmit={handleDrawerAddSchedule} className="ss-drawer-schedule-form">
+                <select value={newSchedule.day_of_week} onChange={(e) => setNewSchedule({ ...newSchedule, day_of_week: e.target.value })}>
                   {['Everyday', ...WEEKDAYS].map((d) => <option key={d} value={d}>{d}</option>)}
                 </select>
-                <input type="time" required value={newSchedule.start_time} onChange={(e) => setNewSchedule({ ...newSchedule, start_time: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', borderRadius: '6px', border: '1px solid #d5d8cb' }} />
-                <input type="time" required value={newSchedule.end_time} onChange={(e) => setNewSchedule({ ...newSchedule, end_time: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', borderRadius: '6px', border: '1px solid #d5d8cb' }} />
-                <button type="submit" className="ss-btn-subtle" style={{ padding: '6px 10px', fontSize: '11px' }} disabled={drawerBusy}><Plus size={12} /> Add Slot</button>
+                <input type="time" required value={newSchedule.start_time} onChange={(e) => setNewSchedule({ ...newSchedule, start_time: e.target.value })} />
+                <input type="time" required value={newSchedule.end_time} onChange={(e) => setNewSchedule({ ...newSchedule, end_time: e.target.value })} />
+                <button type="submit" className="ss-btn-subtle" disabled={drawerBusy}><Plus size={12} /> Add Slot</button>
               </form>
             )}
           </div>
 
           {roomAnalysis && <div className="ss-analysis-result"><span>ESTIMATED DAILY WASTE</span><strong>{number(roomAnalysis.wasteKwh ?? roomAnalysis.wasted_energy_kwh, 2)} units (kWh)</strong><p>Possible empty-hour waste · about ₹{number(roomAnalysis.cost ?? roomAnalysis.financial_loss_inr, 0)} per day at your current electricity rate.</p></div>}
-          <button className="ss-button ss-button-primary ss-analyze-button" onClick={analyzeRoom} disabled={analyzing}>{analyzing ? <><RefreshCw size={14} className="ss-spin" /> Calculating</> : <>Calculate room estimate <ArrowRight size={14} /></>}</button>
-          {canManageFacilities && <button className="ss-drawer-import" onClick={() => { const roomId = selectedRoom.id; closeRoomDrawer(); setImportRoomId(String(roomId)); goToSection('imports'); }}>Upload CSV timetable for this room <ArrowRight size={13} /></button>}
+          <button type="button" className="ss-button ss-button-primary ss-analyze-button" onClick={analyzeRoom} disabled={analyzing}>{analyzing ? <><RefreshCw size={14} className="ss-spin" /> Calculating</> : <>Calculate room estimate <ArrowRight size={14} /></>}</button>
+          {canManageFacilities && <button type="button" className="ss-drawer-import" onClick={() => { const roomId = selectedRoom.id; closeRoomDrawer(); setImportRoomId(String(roomId)); goToSection('imports'); }}>Upload CSV timetable for this room <ArrowRight size={13} /></button>}
         </section>
       </div>}
 
@@ -1409,13 +1550,12 @@ export default function EnergyWorkspace({
         const isErrorToast = typeof toast === 'object' && Boolean(toast.isError);
         return (
           <div
-            className="ss-toast"
+            className={'ss-toast' + (isErrorToast ? ' is-error' : '')}
             role={isErrorToast ? 'alert' : 'status'}
-            style={isErrorToast ? { background: '#7f1d1d', borderColor: '#fca5a5', color: '#fef2f2' } : undefined}
           >
             {isErrorToast ? <X size={15} /> : <Check size={15} />}
             {toastText}
-            <button aria-label="Dismiss message" onClick={() => setToast('')}><X size={13} /></button>
+            <button type="button" aria-label="Dismiss message" onClick={() => setToast('')}><X size={13} /></button>
           </div>
         );
       })()}
@@ -1447,9 +1587,10 @@ export default function EnergyWorkspace({
           isDemo={isDemo}
           canManageWorkspace={canManageWorkspace}
           canManageFacilities={canManageFacilities}
+          canViewBills={canViewBills}
         />
       )}
-      <EnergyAdvisor isDemo={isDemo} isOnline={isOnline} />
+      <EnergyAdvisor isDemo={isDemo} isOnline={isOnline} hidden={mobileMoreOpen} />
     </div>
   );
 }

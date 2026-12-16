@@ -30,7 +30,7 @@ const TOUR_STEPS = [
     description:
       'Start by adding each building, office, or campus you manage. You can drop a pin on the map (or paste a Google Maps link) and optionally upload a floor plan image or PDF.',
     howItWorks: [
-      'Click "Add location" to create a building or site.',
+      'Click "Add building" to create a building or site.',
       'Click on the map—or paste a Google Maps link—to save its location.',
       'Optional: upload a floor plan image or PDF so your team can see the layout beside your rooms.',
     ],
@@ -150,7 +150,7 @@ const FEATURE_CARDS = [
     title: 'Buildings & Floor Plans',
     sectionId: 'locations',
     summary: 'Group rooms into buildings or campuses, pin them on a map, and optionally upload a floor plan image/PDF.',
-    steps: 'Click "Add location" → name your building → click map or paste Google Maps link → save.',
+    steps: 'Click "Add building" → name your building → click map or paste Google Maps link → save.',
   },
   {
     icon: Layers,
@@ -273,14 +273,50 @@ export default function OnboardingTutorial({
   isDemo = false,
   canManageWorkspace = false,
   canManageFacilities = false,
+  canViewBills = true,
 }) {
   const [tab, setTab] = useState(initialTab);
-  const [stepIndex, setStepIndex] = useState(0);
+  const [requestedStepIndex, setStepIndex] = useState(0);
   const [glossaryQuery, setGlossaryQuery] = useState('');
+
+  const visibleTourSteps = useMemo(
+    () => TOUR_STEPS
+      .filter((step) => canViewBills || step.id !== 'bills')
+      .map((step) => {
+        if (canManageFacilities) return step;
+        if (step.id === 'zones') {
+          return {
+            ...step,
+            howItWorks: [
+              'Browse every tracked room, its connected power, and daily timetable slots.',
+              'Click any room row to inspect its appliances and opening hours.',
+              'Click "Check Efficiency" on any room to compare its yearly electricity use against official India (BEE / ECBC) targets.',
+            ],
+          };
+        }
+        if (step.id === 'schedule') {
+          return {
+            ...step,
+            howItWorks: [
+              step.howItWorks[0],
+              step.howItWorks[1],
+              'Switch between "Today" and "Week average" to inspect scheduled load profiles.',
+            ],
+          };
+        }
+        return step;
+      }),
+    [canViewBills, canManageFacilities],
+  );
+  const visibleFeatureCards = useMemo(
+    () => FEATURE_CARDS.filter((card) => canViewBills || card.sectionId !== 'bills'),
+    [canViewBills],
+  );
+  const stepIndex = Math.min(requestedStepIndex, Math.max(0, visibleTourSteps.length - 1));
 
   useEffect(() => {
     if (!open || tab !== 'tour') return undefined;
-    const activeStep = TOUR_STEPS[stepIndex];
+    const activeStep = visibleTourSteps[stepIndex];
     if (!activeStep?.sectionId) return undefined;
     const el = document.getElementById(activeStep.sectionId);
     if (el) {
@@ -289,22 +325,24 @@ export default function OnboardingTutorial({
       return () => el.classList.remove('ss-tour-highlight');
     }
     return undefined;
-  }, [open, tab, stepIndex]);
+  }, [open, tab, stepIndex, visibleTourSteps]);
 
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (e) => {
+      const tag = e.target?.tagName;
+      const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable;
       if (e.key === 'Escape') {
         onClose?.();
-      } else if (tab === 'tour' && e.key === 'ArrowRight') {
-        setStepIndex((i) => Math.min(TOUR_STEPS.length - 1, i + 1));
-      } else if (tab === 'tour' && e.key === 'ArrowLeft') {
+      } else if (!isTyping && tab === 'tour' && e.key === 'ArrowRight') {
+        setStepIndex((i) => Math.min(visibleTourSteps.length - 1, i + 1));
+      } else if (!isTyping && tab === 'tour' && e.key === 'ArrowLeft') {
         setStepIndex((i) => Math.max(0, i - 1));
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, tab, onClose]);
+  }, [open, tab, onClose, visibleTourSteps.length]);
 
   const checklist = useMemo(() => {
     const hasSite = sites.length > 0;
@@ -341,7 +379,7 @@ export default function OnboardingTutorial({
         done: hasSchedule,
         title: 'Add a room timetable',
         detail: hasSchedule ? 'Timetables loaded for daily waste estimate' : 'Tell SyncSpace when rooms should be ON vs OFF',
-        actionLabel: 'Upload Timetables',
+        actionLabel: canManageFacilities ? 'Upload Timetables' : 'View Daily Plan',
         run: () => onNavigate?.(canManageFacilities ? 'imports' : 'performance'),
       },
       {
@@ -363,8 +401,8 @@ export default function OnboardingTutorial({
 
   if (!open) return null;
 
-  const currentStep = TOUR_STEPS[stepIndex];
-  const isLastStep = stepIndex === TOUR_STEPS.length - 1;
+  const currentStep = visibleTourSteps[stepIndex];
+  const isLastStep = stepIndex === visibleTourSteps.length - 1;
   const completedCount = checklist.filter((c) => c.done).length;
 
   // In tour mode after step 0, show a compact floating tour card so the user can clearly see the highlighted section behind it!
@@ -400,7 +438,7 @@ export default function OnboardingTutorial({
           </div>
 
           <div className="ss-tour-progress" aria-label="Tutorial progress">
-            {TOUR_STEPS.map((s, idx) => (
+            {visibleTourSteps.map((s, idx) => (
               <button
                 key={s.id}
                 type="button"
@@ -461,27 +499,33 @@ export default function OnboardingTutorial({
 
         <div className="ss-tutorial-tabs" role="tablist" aria-label="Guide sections">
           <button
+            id="ss-tab-tour"
             type="button"
             role="tab"
             aria-selected={tab === 'tour'}
+            aria-controls="ss-panel-tour"
             className={'ss-tab-pill' + (tab === 'tour' ? ' is-active' : '')}
             onClick={() => { setTab('tour'); setStepIndex(0); }}
           >
             <Play size={13} /> Interactive Page Tour (2 min)
           </button>
           <button
+            id="ss-tab-guide"
             type="button"
             role="tab"
             aria-selected={tab === 'guide'}
+            aria-controls="ss-panel-guide"
             className={'ss-tab-pill' + (tab === 'guide' ? ' is-active' : '')}
             onClick={() => setTab('guide')}
           >
             <BookOpen size={13} /> All Features &amp; Setup Checklist
           </button>
           <button
+            id="ss-tab-glossary"
             type="button"
             role="tab"
             aria-selected={tab === 'glossary'}
+            aria-controls="ss-panel-glossary"
             className={'ss-tab-pill' + (tab === 'glossary' ? ' is-active' : '')}
             onClick={() => setTab('glossary')}
           >
@@ -490,7 +534,7 @@ export default function OnboardingTutorial({
         </div>
 
         {tab === 'tour' && (
-          <div className="ss-tutorial-welcome-body">
+          <div id="ss-panel-tour" role="tabpanel" aria-labelledby="ss-tab-tour" className="ss-tutorial-welcome-body">
             <p className="ss-tutorial-lead">{currentStep.description}</p>
 
             <div className="ss-tutorial-basics-grid">
@@ -511,7 +555,7 @@ export default function OnboardingTutorial({
               </div>
             </div>
 
-            <div className="ss-tour-tip" style={{ marginTop: '14px' }}>
+            <div className="ss-tour-tip ss-tour-tip-spaced">
               <Sparkles size={14} />
               <span><strong>How the tour works:</strong> Click &ldquo;Start Guided Tour&rdquo; below and we will scroll through each section of the app one by one and explain how to use it.</span>
             </div>
@@ -531,12 +575,12 @@ export default function OnboardingTutorial({
         )}
 
         {tab === 'guide' && (
-          <div className="ss-tutorial-scroll-body">
+          <div id="ss-panel-guide" role="tabpanel" aria-labelledby="ss-tab-guide" className="ss-tutorial-scroll-body">
             <div className="ss-checklist-card">
               <div className="ss-checklist-head">
                 <div>
                   <strong>First-Time Setup Checklist</strong>
-                  <small>{completedCount} of {checklist.length - 1} core steps ready{isDemo ? ' (Sample Demo loaded)' : ''}</small>
+                  <small>{completedCount} of {checklist.length} core steps ready{isDemo ? ' (Sample Demo loaded)' : ''}</small>
                 </div>
                 <button type="button" className="ss-btn-primary" onClick={() => { setTab('tour'); setStepIndex(1); }}>
                   <Play size={13} /> Take Live Tour
@@ -567,7 +611,7 @@ export default function OnboardingTutorial({
 
             <h3 className="ss-tutorial-subheading">Every Feature Explained</h3>
             <div className="ss-feature-guide-grid">
-              {FEATURE_CARDS.map((card) => {
+              {visibleFeatureCards.map((card) => {
                 const Icon = card.icon;
                 return (
                   <article key={card.title} className="ss-feature-guide-card">
@@ -598,7 +642,7 @@ export default function OnboardingTutorial({
         )}
 
         {tab === 'glossary' && (
-          <div className="ss-tutorial-scroll-body">
+          <div id="ss-panel-glossary" role="tabpanel" aria-labelledby="ss-tab-glossary" className="ss-tutorial-scroll-body">
             <div className="ss-glossary-search">
               <input
                 type="search"

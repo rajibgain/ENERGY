@@ -1,20 +1,50 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Legend, CartesianGrid
 } from 'recharts';
-import { Activity, UploadCloud, FileText } from 'lucide-react';
-import { uploadMeterCSV } from '../services/api';
+import { Activity, UploadCloud, FileText, X } from 'lucide-react';
+import { errorMessage, uploadMeterCSV } from '../services/api';
 
 export default function ModeledVsMeasuredChart({ summary, onRefresh, isDemo, canManage }) {
   const [uploadModal, setUploadModal] = useState(false);
   const [file, setFile] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const closeTimerRef = useRef(null);
+
+  const openModal = () => {
+    setFile(null);
+    setFeedback(null);
+    setUploadModal(true);
+  };
+
+  const closeModal = () => {
+    if (uploading) return;
+    if (closeTimerRef.current) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    setUploadModal(false);
+    setFile(null);
+    setFeedback(null);
+  };
+
+  useEffect(() => () => {
+    if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+  }, []);
 
   useEffect(() => {
     if (!uploadModal) return undefined;
     const onKeyDown = (event) => {
-      if (event.key === 'Escape' && !uploading) setUploadModal(false);
+      if (event.key === 'Escape' && !uploading) {
+        if (closeTimerRef.current) {
+          window.clearTimeout(closeTimerRef.current);
+          closeTimerRef.current = null;
+        }
+        setUploadModal(false);
+        setFile(null);
+        setFeedback(null);
+      }
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
@@ -22,6 +52,7 @@ export default function ModeledVsMeasuredChart({ summary, onRefresh, isDemo, can
 
   const data = summary?.monthly_data || [];
   const hasData = data.some((d) => d.measured_kwh > 0);
+  const netGap = summary?.net_gap_kwh || 0;
 
   const handleFileChange = (e) => {
     const selected = e.target.files?.[0];
@@ -38,7 +69,7 @@ export default function ModeledVsMeasuredChart({ summary, onRefresh, isDemo, can
     e.preventDefault();
     if (!file) return;
     if (isDemo) {
-      setFeedback({ type: 'info', message: 'CSV upload is disabled in assignment demo mode.' });
+      setFeedback({ type: 'info', message: 'CSV upload is disabled in Sample Demo mode. Sign in to import real meter data.' });
       return;
     }
     setUploading(true);
@@ -48,14 +79,15 @@ export default function ModeledVsMeasuredChart({ summary, onRefresh, isDemo, can
       setFeedback({ type: 'success', message: res.message || 'Meter data successfully imported.' });
       setFile(null);
       if (onRefresh) await onRefresh();
-      setTimeout(() => {
+      closeTimerRef.current = window.setTimeout(() => {
         setUploadModal(false);
         setFeedback(null);
-      }, 1800);
+        closeTimerRef.current = null;
+      }, 1500);
     } catch (err) {
       setFeedback({
         type: 'error',
-        message: err.response?.data?.detail || 'Failed to upload meter data. Please check CSV formatting.',
+        message: errorMessage(err, 'Failed to upload meter data. Please check CSV formatting.'),
       });
     } finally {
       setUploading(false);
@@ -63,12 +95,12 @@ export default function ModeledVsMeasuredChart({ summary, onRefresh, isDemo, can
   };
 
   const downloadSampleMeterCsv = () => {
-    const csvContent = "timestamp,kwh,room_name\n2026-10-01 09:00,18.4,Engineering Labs\n2026-10-01 10:00,22.1,Engineering Labs\n2026-10-01 11:00,24.0,Engineering Labs\n2026-10-02 09:00,19.2,Library & Learning Commons\n";
+    const csvContent = 'timestamp,kwh,room_name\n2026-10-01 09:00,18.4,Engineering Labs\n2026-10-01 10:00,22.1,Engineering Labs\n2026-10-01 11:00,24.0,Engineering Labs\n2026-10-02 09:00,19.2,Library & Learning Commons\n';
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = "syncspace-meter-template.csv";
+    link.download = 'syncspace-meter-template.csv';
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -81,13 +113,13 @@ export default function ModeledVsMeasuredChart({ summary, onRefresh, isDemo, can
           <h2>Estimated vs. Actual Meter Usage</h2>
           <p>Compare what your room timetables predicted against real readings from your electricity meter.</p>
         </div>
-        <div style={{ display: 'flex', gap: '8px' }}>
-          {canManage && (
-            <button className="ss-btn-subtle" onClick={() => setUploadModal(true)}>
+        {canManage && (
+          <div className="ss-card-actions">
+            <button type="button" className="ss-btn-subtle" onClick={openModal}>
               <UploadCloud size={14} /> Upload Meter CSV
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       <div className="ss-analytics-summary-grid">
@@ -103,36 +135,36 @@ export default function ModeledVsMeasuredChart({ summary, onRefresh, isDemo, can
         </div>
         <div className="ss-sub-metric">
           <small>Difference</small>
-          <strong style={{ color: (summary?.net_gap_kwh || 0) < 0 ? '#b54724' : '#56734c' }}>
-            {(summary?.net_gap_kwh || 0).toLocaleString('en-IN')} <span>units (kWh)</span>
+          <strong className={hasData ? (netGap < 0 ? 'is-over-plan' : 'is-within-plan') : ''}>
+            {hasData ? <>{netGap.toLocaleString('en-IN')} <span>units (kWh)</span></> : '—'}
           </strong>
-          <span>{(summary?.net_gap_kwh || 0) < 0 ? 'Using more than planned' : 'Within planned usage'}</span>
+          <span>{!hasData ? 'Upload meter readings to compare' : netGap < 0 ? 'Using more than planned' : 'Within planned usage'}</span>
         </div>
       </div>
 
       {!hasData ? (
-        <div className="ss-chart-empty" style={{ margin: '24px 0' }}>
+        <div className="ss-chart-empty ss-chart-empty-spaced">
           <div className="ss-empty-mark"><Activity size={22} /></div>
           <strong>No meter readings uploaded yet</strong>
-          <p style={{ margin: '6px 0 16px', color: '#798076', fontSize: '13px' }}>
+          <p className="ss-chart-empty-copy">
             Upload a simple CSV file of past meter readings (no smart hardware needed) to see how your real usage compares to your plan.
           </p>
           {canManage && (
-            <button className="ss-btn-subtle" onClick={() => setUploadModal(true)}>
+            <button type="button" className="ss-btn-subtle" onClick={openModal}>
               <UploadCloud size={14} /> Upload Past Meter CSV
             </button>
           )}
         </div>
       ) : (
-        <div style={{ width: '100%', height: 280, marginTop: '20px' }}>
-          <ResponsiveContainer width="100%" height="100%">
+        <div className="ss-chart-wrap-280">
+          <ResponsiveContainer width="100%" height="100%" minWidth={0}>
             <BarChart data={data} margin={{ top: 15, right: 20, left: -10, bottom: 5 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e1e3d8" vertical={false} />
-              <XAxis dataKey="period" stroke="#798076" fontSize={11} tickLine={false} />
-              <YAxis stroke="#798076" fontSize={11} tickLine={false} unit=" kWh" />
+              <XAxis dataKey="period" stroke="#798076" fontSize={12} tickLine={false} />
+              <YAxis stroke="#798076" fontSize={12} tickLine={false} unit=" kWh" />
               <Tooltip
-                contentStyle={{ background: '#fafaf5', borderColor: '#e1e3d8', borderRadius: '8px', fontSize: '12px' }}
-                formatter={(val) => [`${val.toLocaleString('en-IN')} kWh`]}
+                contentStyle={{ background: 'var(--ss-ink)', borderColor: 'rgba(231,241,219,.24)', borderRadius: 'var(--ss-radius-sm, 8px)', fontSize: '12px' }}
+                formatter={(val) => [`${Number(val ?? 0).toLocaleString('en-IN')} kWh`]}
               />
               <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '10px' }} />
               <Bar dataKey="modeled_kwh" name="Expected (From Timetables)" fill="#accf65" radius={[4, 4, 0, 0]} />
@@ -143,42 +175,43 @@ export default function ModeledVsMeasuredChart({ summary, onRefresh, isDemo, can
       )}
 
       {uploadModal && (
-        <div className="ss-modal-backdrop" onClick={() => !uploading && setUploadModal(false)}>
-          <div className="ss-modal" role="dialog" aria-modal="true" aria-label="Upload Past Meter Readings" onClick={(e) => e.stopPropagation()}>
+        <div className="ss-modal-backdrop" onClick={closeModal}>
+          <div className="ss-modal" role="dialog" aria-modal="true" aria-labelledby="ss-meter-csv-title" onClick={(e) => e.stopPropagation()}>
             <div className="ss-modal-head">
-              <h3>Upload Past Meter Readings (CSV)</h3>
-              <button className="ss-modal-close" onClick={() => setUploadModal(false)}>✕</button>
+              <h3 id="ss-meter-csv-title">Upload Past Meter Readings (CSV)</h3>
+              <button type="button" className="ss-modal-close" onClick={closeModal} aria-label="Close meter CSV upload">
+                <X size={16} />
+              </button>
             </div>
             <form onSubmit={handleUpload}>
-              <p style={{ fontSize: '13px', color: '#566055', marginBottom: '16px' }}>
+              <p className="ss-modal-intro">
                 Upload a spreadsheet (.csv) with your meter readings. Required columns: <code>timestamp</code> and <code>kwh</code>. Optional: <code>room_name</code>.
               </p>
 
-              <div style={{ padding: '16px', background: '#f5f5ee', borderRadius: '8px', marginBottom: '16px' }}>
+              <div className="ss-upload-dropzone">
                 <input type="file" accept=".csv" onChange={handleFileChange} />
-                {file && <span style={{ display: 'block', marginTop: '8px', fontSize: '12px', color: '#19362a' }}>Selected: <strong>{file.name}</strong></span>}
+                {file && <span className="ss-upload-selected">Selected: <strong>{file.name}</strong></span>}
               </div>
 
+              {isDemo && (
+                <div className="ss-feedback-banner is-info">
+                  Live CSV import is available after signing in. You can still download the sample CSV template below.
+                </div>
+              )}
+
               {feedback && (
-                <div style={{
-                  padding: '10px 14px',
-                  borderRadius: '6px',
-                  fontSize: '12px',
-                  marginBottom: '16px',
-                  background: feedback.type === 'error' ? '#fee' : feedback.type === 'info' ? '#eef' : '#efe',
-                  color: feedback.type === 'error' ? '#922' : feedback.type === 'info' ? '#228' : '#282',
-                }}>
+                <div className={`ss-feedback-banner is-${feedback.type}`} role="status">
                   {feedback.message}
                 </div>
               )}
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '20px' }}>
-                <button type="button" className="ss-btn-subtle" onClick={downloadSampleMeterCsv} style={{ fontSize: '11px' }}>
+              <div className="ss-modal-actions-split">
+                <button type="button" className="ss-btn-subtle" onClick={downloadSampleMeterCsv}>
                   <FileText size={13} /> Sample CSV Template
                 </button>
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <button type="button" className="ss-btn-subtle" onClick={() => setUploadModal(false)}>Cancel</button>
-                  <button type="submit" className="ss-btn-primary" disabled={!file || uploading}>
+                <div className="ss-modal-actions-end">
+                  <button type="button" className="ss-btn-subtle" onClick={closeModal} disabled={uploading}>Cancel</button>
+                  <button type="submit" className="ss-btn-primary" disabled={!file || uploading || isDemo}>
                     {uploading ? 'Importing…' : 'Import Meter Data'}
                   </button>
                 </div>

@@ -16,9 +16,11 @@ import {
   Activity,
   AlertTriangle,
   BrainCircuit,
+  Check,
   CheckCircle2,
   Cpu,
   Download,
+  Edit3,
   FileText,
   Gauge,
   Plus,
@@ -34,6 +36,7 @@ import {
 import {
   createSmartMeter,
   createTariffSlab,
+  deleteSmartMeter,
   deleteTariffSlab,
   downloadAuditCsvReport,
   downloadAuditPdfReport,
@@ -43,6 +46,7 @@ import {
   fetchMeterForecasts,
   fetchSmartMeters,
   fetchTariffProjection,
+  fetchTariffSlabs,
   generateMeterForecast,
   ingestTelemetry,
   promoteMlModel,
@@ -51,13 +55,17 @@ import {
   scanMeterAnomalies,
   simulateMeterTelemetry,
   trainStlfModels,
+  updateSmartMeter,
   uploadTelemetryCSV,
 } from '../services/api';
 import {
   buildDemoSmartGridState,
+  computeDemoTariffProjection,
   DEMO_SMART_METERS,
+  DEMO_TARIFF_SLABS,
 } from '../data/demoWorkspace';
 import { serializeCsv } from '../utils/csv';
+import { slabCoversHour } from '../utils/energyModel';
 
 const SEVERITY_COLORS = {
   critical: { bg: '#fee2e2', text: '#991b1b', border: '#fca5a5' },
@@ -77,7 +85,7 @@ function SmartGridTooltip({ active, payload, label }) {
   if (!active || !payload || !payload.length) return null;
   const row = payload[0]?.payload || {};
   return (
-    <div className="ss-sg-tooltip">
+    <div className="ss-sg-tooltip" role="tooltip">
       <strong>{label}</strong>
       {row.actual_kw != null && (
         <div><span>Actual Power</span><span>{row.actual_kw} kW</span></div>
@@ -101,10 +109,11 @@ function SmartGridTooltip({ active, payload, label }) {
   );
 }
 
-export default function SmartGridLab({ rooms = [], organization, isDemo, canManage }) {
+export default function SmartGridLab({ rooms = [], organization, isDemo, canManage, demoResetKey = 0 }) {
   const [meters, setMeters] = useState([]);
   const [selectedMeterId, setSelectedMeterId] = useState(null);
   const [horizonHours, setHorizonHours] = useState(24);
+  const [displayedHorizonHours, setDisplayedHorizonHours] = useState(24);
   const [activeTab, setActiveTab] = useState('models'); // models | anomalies | tariffs
   const [anomalyFilter, setAnomalyFilter] = useState('all');
   const [anomalyProfile, setAnomalyProfile] = useState('mixed');
@@ -114,12 +123,22 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
   const [featureSummary, setFeatureSummary] = useState(null);
   const [benchmark, setBenchmark] = useState(null);
   const [tariffProj, setTariffProj] = useState(null);
+  const [liveSlabs, setLiveSlabs] = useState([]);
+  const [demoSlabs, setDemoSlabs] = useState(DEMO_TARIFF_SLABS);
 
   const [busy, setBusy] = useState('');
-  const [notice, setNotice] = useState('');
+  const [notice, setNoticeState] = useState(null);
+  const setNotice = useCallback((text, isError = false) => {
+    setNoticeState(text ? { text, isError } : null);
+  }, []);
   const [meterModal, setMeterModal] = useState(false);
+  const [editingMeter, setEditingMeter] = useState(null);
+  const [meterModalError, setMeterModalError] = useState('');
+  const [confirmDeleteMeterId, setConfirmDeleteMeterId] = useState(null);
   const [slabModal, setSlabModal] = useState(false);
+  const [slabModalError, setSlabModalError] = useState('');
   const [resolveTarget, setResolveTarget] = useState(null);
+  const [resolveModalError, setResolveModalError] = useState('');
   const [resolutionNote, setResolutionNote] = useState('');
 
   const [meterDraft, setMeterDraft] = useState({
@@ -139,15 +158,28 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
   });
 
   const csvInputRef = useRef(null);
+  const horizonReqRef = useRef(0);
+  const meterReqRef = useRef(0);
+  const demoSeqRef = useRef(90000);
+  const nextDemoSeq = () => {
+    demoSeqRef.current += 1;
+    return demoSeqRef.current;
+  };
 
   const selectedMeter = useMemo(
     () => meters.find((m) => m.id === selectedMeterId) || meters[0] || null,
     [meters, selectedMeterId],
   );
 
-  const loadDemoMeterState = useCallback((meterObj, nextHorizon = horizonHours) => {
-    const state = buildDemoSmartGridState(meterObj || DEMO_SMART_METERS[0], nextHorizon);
+  const loadDemoMeterState = useCallback((meterObj, nextHorizon = horizonHours, options = {}) => {
+    const profile = options.anomalyProfile ?? anomalyProfile;
+    const slabs = options.slabs ?? demoSlabs;
+    const state = buildDemoSmartGridState(meterObj || DEMO_SMART_METERS[0], nextHorizon, {
+      anomalyProfile: profile,
+      slabs,
+    });
     setForecastData(state.forecastResponse);
+    setDisplayedHorizonHours(nextHorizon);
     setAnomalies(state.anomalies);
     setBenchmark(state.benchmark);
     setTariffProj(state.tariffProjection);
@@ -186,37 +218,59 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
         };
       }),
     });
-  }, [horizonHours]);
+  }, [horizonHours, anomalyProfile, demoSlabs]);
 
   const loadMeterDetails = useCallback(async (meterId, horizon = horizonHours) => {
     if (!meterId || isDemo) return;
+    const reqId = ++meterReqRef.current;
     try {
-      const [fcRes, anomRes, featRes, tariffRes] = await Promise.all([
+      const [fcRes, anomRes, featRes, tariffRes, slabList] = await Promise.all([
         fetchMeterForecasts(meterId, horizon),
         fetchAnomalies(meterId, 'all'),
         fetchFeatureMatrix(meterId, 8),
         fetchTariffProjection(meterId),
+        fetchTariffSlabs().catch(() => []),
       ]);
+      if (reqId !== meterReqRef.current) return;
       setForecastData(fcRes);
+      setDisplayedHorizonHours(horizon);
       setAnomalies(anomRes);
       setFeatureSummary(featRes);
       setTariffProj(tariffRes);
+      setLiveSlabs(slabList || []);
     } catch (err) {
-      setNotice(errorMessage(err, 'Could not load smart meter analytics.'));
+      if (reqId === meterReqRef.current) {
+        setNotice(errorMessage(err, 'Could not load smart meter analytics.'), true);
+      }
     }
-  }, [horizonHours, isDemo]);
+  }, [horizonHours, isDemo, setNotice]);
 
-  const refreshMeters = useCallback(async () => {
+  const refreshMeters = useCallback(async (resetDemo = false) => {
     if (isDemo) {
-      setMeters(DEMO_SMART_METERS);
-      const first = DEMO_SMART_METERS[0];
-      setSelectedMeterId((prev) => prev || first.id);
-      loadDemoMeterState(DEMO_SMART_METERS.find((m) => m.id === selectedMeterId) || first, horizonHours);
+      const initialMeters = DEMO_SMART_METERS.map((m) => ({ ...m }));
+      setMeters(initialMeters);
+      const target = resetDemo
+        ? initialMeters[0]
+        : (initialMeters.find((m) => m.id === selectedMeterId) || initialMeters[0]);
+      setSelectedMeterId(target.id);
+      if (resetDemo) {
+        setDemoSlabs(DEMO_TARIFF_SLABS);
+        setAnomalyProfile('mixed');
+        setHorizonHours(24);
+        setDisplayedHorizonHours(24);
+        loadDemoMeterState(target, 24, { anomalyProfile: 'mixed', slabs: DEMO_TARIFF_SLABS });
+      } else {
+        loadDemoMeterState(target, horizonHours);
+      }
       return;
     }
     try {
-      const list = await fetchSmartMeters();
+      const [list, slabList] = await Promise.all([
+        fetchSmartMeters(),
+        fetchTariffSlabs().catch(() => []),
+      ]);
       setMeters(list);
+      setLiveSlabs(slabList || []);
       const targetId = list.some((m) => m.id === selectedMeterId) ? selectedMeterId : list[0]?.id || null;
       setSelectedMeterId(targetId);
       if (targetId) {
@@ -228,22 +282,32 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
         setTariffProj(null);
       }
     } catch (err) {
-      setNotice(errorMessage(err, 'Unable to fetch smart meters.'));
+      setNotice(errorMessage(err, 'Unable to fetch smart meters.'), true);
     }
-  }, [horizonHours, isDemo, loadDemoMeterState, loadMeterDetails, selectedMeterId]);
+  }, [horizonHours, isDemo, loadDemoMeterState, loadMeterDetails, selectedMeterId, setNotice]);
 
   useEffect(() => {
-    void refreshMeters();
+    void refreshMeters(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isDemo]);
+  }, [isDemo, demoResetKey]);
 
   useEffect(() => {
     if (!meterModal && !resolveTarget && !slabModal) return undefined;
     const onKeyDown = (event) => {
       if (event.key !== 'Escape' || busy) return;
-      if (meterModal) setMeterModal(false);
-      if (resolveTarget) setResolveTarget(null);
-      if (slabModal) setSlabModal(false);
+      if (meterModal) {
+        setMeterModal(false);
+        setEditingMeter(null);
+        setMeterModalError('');
+      }
+      if (resolveTarget) {
+        setResolveTarget(null);
+        setResolveModalError('');
+      }
+      if (slabModal) {
+        setSlabModal(false);
+        setSlabModalError('');
+      }
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
@@ -252,6 +316,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
   const handleSelectMeter = async (nextId) => {
     const numId = Number(nextId);
     setSelectedMeterId(numId);
+    setConfirmDeleteMeterId(null);
     setBenchmark(null);
     if (isDemo) {
       const m = meters.find((item) => item.id === numId) || DEMO_SMART_METERS[0];
@@ -268,56 +333,197 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
       loadDemoMeterState(selectedMeter, nextH);
       return;
     }
+    const reqId = ++horizonReqRef.current;
     setBusy('horizon');
     try {
-      const fc = await generateMeterForecast(selectedMeter.id, nextH);
+      const fc = canManage
+        ? await generateMeterForecast(selectedMeter.id, nextH)
+        : await fetchMeterForecasts(selectedMeter.id, nextH);
+      if (reqId !== horizonReqRef.current) return;
       setForecastData(fc);
+      setDisplayedHorizonHours(nextH);
       const tp = await fetchTariffProjection(selectedMeter.id);
+      if (reqId !== horizonReqRef.current) return;
       setTariffProj(tp);
     } catch (err) {
-      setNotice(errorMessage(err, 'Train models or simulate telemetry before generating forecasts.'));
+      if (reqId === horizonReqRef.current) {
+        setHorizonHours(displayedHorizonHours);
+        setNotice(errorMessage(err, 'Train models or simulate telemetry before generating forecasts.'), true);
+      }
+    } finally {
+      if (reqId === horizonReqRef.current) {
+        setBusy('');
+      }
+    }
+  };
+
+  const openAddMeterModal = () => {
+    setEditingMeter(null);
+    setMeterDraft({
+      meter_code: '',
+      zone_name: '',
+      meter_type: 'main_incomer',
+      rated_capacity_kw: 60,
+      location_tag: '',
+      room_id: '',
+    });
+    setMeterModalError('');
+    setMeterModal(true);
+  };
+
+  const openEditMeterModal = () => {
+    if (!selectedMeter) return;
+    setEditingMeter(selectedMeter);
+    setMeterDraft({
+      meter_code: selectedMeter.meter_code || '',
+      zone_name: selectedMeter.zone_name || '',
+      meter_type: selectedMeter.meter_type || 'main_incomer',
+      rated_capacity_kw: selectedMeter.rated_capacity_kw ?? 60,
+      location_tag: selectedMeter.location_tag || '',
+      room_id: selectedMeter.room_id != null ? String(selectedMeter.room_id) : '',
+    });
+    setMeterModalError('');
+    setMeterModal(true);
+  };
+
+  const closeMeterModal = () => {
+    if (busy === 'save-meter') return;
+    setMeterModal(false);
+    setEditingMeter(null);
+    setMeterModalError('');
+  };
+
+  const handleSaveMeter = async (e) => {
+    e.preventDefault();
+    const code = meterDraft.meter_code.trim();
+    const zone = meterDraft.zone_name.trim();
+    const cap = Number(meterDraft.rated_capacity_kw);
+    if (!editingMeter && code.length < 2) {
+      setMeterModalError('Meter code must be at least 2 characters.');
+      return;
+    }
+    if (zone.length < 2) {
+      setMeterModalError('Area / room name must be at least 2 characters.');
+      return;
+    }
+    if (!Number.isFinite(cap) || cap <= 0) {
+      setMeterModalError('Max capacity must be greater than 0 kW.');
+      return;
+    }
+    setMeterModalError('');
+
+    if (isDemo) {
+      if (editingMeter) {
+        const updated = {
+          ...editingMeter,
+          zone_name: zone,
+          meter_type: meterDraft.meter_type,
+          rated_capacity_kw: cap,
+          location_tag: meterDraft.location_tag.trim(),
+          room_id: meterDraft.room_id ? Number(meterDraft.room_id) : null,
+        };
+        setMeters((prev) => prev.map((m) => (m.id === editingMeter.id ? updated : m)));
+        loadDemoMeterState(updated, horizonHours);
+        setNotice(`Demo meter ${updated.meter_code} updated.`);
+      } else {
+        const created = {
+          ...meterDraft,
+          meter_code: code,
+          zone_name: zone,
+          location_tag: meterDraft.location_tag.trim(),
+          id: nextDemoSeq(),
+          organization_id: 9001,
+          rated_capacity_kw: cap,
+          room_id: meterDraft.room_id ? Number(meterDraft.room_id) : null,
+          is_active: true,
+          created_at: new Date().toISOString(),
+        };
+        setMeters((prev) => [...prev, created]);
+        setSelectedMeterId(created.id);
+        loadDemoMeterState(created, horizonHours);
+        setNotice(`Demo smart meter ${created.meter_code} added.`);
+      }
+      setEditingMeter(null);
+      setMeterModal(false);
+      return;
+    }
+
+    setBusy('save-meter');
+    try {
+      if (editingMeter) {
+        const updated = await updateSmartMeter(editingMeter.id, {
+          zone_name: zone,
+          meter_type: meterDraft.meter_type,
+          rated_capacity_kw: cap,
+          location_tag: meterDraft.location_tag.trim(),
+          room_id: meterDraft.room_id ? Number(meterDraft.room_id) : null,
+        });
+        setMeters((prev) => prev.map((m) => (m.id === editingMeter.id ? updated : m)));
+        setMeterModal(false);
+        setEditingMeter(null);
+        setNotice(`Updated smart meter ${updated.meter_code}.`);
+        await loadMeterDetails(updated.id, horizonHours);
+      } else {
+        const created = await createSmartMeter({
+          meter_code: code,
+          zone_name: zone,
+          meter_type: meterDraft.meter_type,
+          rated_capacity_kw: cap,
+          location_tag: meterDraft.location_tag.trim(),
+          room_id: meterDraft.room_id ? Number(meterDraft.room_id) : null,
+        });
+        setMeterModal(false);
+        setMeterDraft({ meter_code: '', zone_name: '', meter_type: 'main_incomer', rated_capacity_kw: 60, location_tag: '', room_id: '' });
+        setMeters((prev) => [...prev, created]);
+        setSelectedMeterId(created.id);
+        setNotice(`Registered smart meter ${created.meter_code}. Simulate telemetry or upload CSV next.`);
+        await loadMeterDetails(created.id, horizonHours);
+      }
+    } catch (err) {
+      setMeterModalError(errorMessage(err, 'Failed to save smart meter.'));
     } finally {
       setBusy('');
     }
   };
 
-  const handleCreateMeter = async (e) => {
-    e.preventDefault();
+  const handleDeleteMeter = async () => {
+    if (!selectedMeter) return;
+    setConfirmDeleteMeterId(null);
+    const removedCode = selectedMeter.meter_code;
+    const remaining = meters.filter((m) => m.id !== selectedMeter.id);
+
     if (isDemo) {
-      const created = {
-        ...meterDraft,
-        id: Date.now(),
-        organization_id: 9001,
-        rated_capacity_kw: Number(meterDraft.rated_capacity_kw),
-        room_id: meterDraft.room_id ? Number(meterDraft.room_id) : null,
-        is_active: true,
-        created_at: new Date().toISOString(),
-      };
-      setMeters((prev) => [...prev, created]);
-      setSelectedMeterId(created.id);
-      loadDemoMeterState(created, horizonHours);
-      setMeterModal(false);
-      setNotice(`Demo smart meter ${created.meter_code} added.`);
+      setMeters(remaining);
+      const next = remaining[0] || null;
+      setSelectedMeterId(next?.id || null);
+      if (next) loadDemoMeterState(next, horizonHours);
+      else {
+        setForecastData(null);
+        setAnomalies([]);
+        setFeatureSummary(null);
+        setTariffProj(null);
+      }
+      setNotice(`Removed demo meter ${removedCode}.`);
       return;
     }
-    setBusy('create-meter');
+
+    setBusy('delete-meter');
     try {
-      const created = await createSmartMeter({
-        meter_code: meterDraft.meter_code.trim(),
-        zone_name: meterDraft.zone_name.trim(),
-        meter_type: meterDraft.meter_type,
-        rated_capacity_kw: Number(meterDraft.rated_capacity_kw),
-        location_tag: meterDraft.location_tag.trim(),
-        room_id: meterDraft.room_id ? Number(meterDraft.room_id) : null,
-      });
-      setMeterModal(false);
-      setMeterDraft({ meter_code: '', zone_name: '', meter_type: 'main_incomer', rated_capacity_kw: 60, location_tag: '', room_id: '' });
-      setMeters((prev) => [...prev, created]);
-      setSelectedMeterId(created.id);
-      setNotice(`Registered smart meter ${created.meter_code}. Simulate telemetry or upload CSV next.`);
-      await loadMeterDetails(created.id, horizonHours);
+      await deleteSmartMeter(selectedMeter.id);
+      setMeters(remaining);
+      const nextId = remaining[0]?.id || null;
+      setSelectedMeterId(nextId);
+      if (nextId) {
+        await loadMeterDetails(nextId, horizonHours);
+      } else {
+        setForecastData(null);
+        setAnomalies([]);
+        setFeatureSummary(null);
+        setTariffProj(null);
+      }
+      setNotice(`Deleted smart meter ${removedCode}.`);
     } catch (err) {
-      setNotice(errorMessage(err, 'Failed to register smart meter.'));
+      setNotice(errorMessage(err, 'Failed to delete smart meter.'), true);
     } finally {
       setBusy('');
     }
@@ -326,7 +532,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
   const handleSimulate = async () => {
     if (!selectedMeter) return;
     if (isDemo) {
-      loadDemoMeterState(selectedMeter, horizonHours);
+      loadDemoMeterState(selectedMeter, horizonHours, { anomalyProfile });
       setNotice(`Simulated 14-day smart meter stream (${anomalyProfile}) for ${selectedMeter.meter_code}.`);
       return;
     }
@@ -340,7 +546,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
       setNotice(res.message);
       await loadMeterDetails(selectedMeter.id, horizonHours);
     } catch (err) {
-      setNotice(errorMessage(err, 'Telemetry simulation failed.'));
+      setNotice(errorMessage(err, 'Telemetry simulation failed.'), true);
     } finally {
       setBusy('');
     }
@@ -349,7 +555,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
   const handleTrainModels = async () => {
     if (!selectedMeter) return;
     if (isDemo) {
-      loadDemoMeterState(selectedMeter, horizonHours);
+      loadDemoMeterState(selectedMeter, horizonHours, { anomalyProfile });
       setNotice(`Trained & compared XGBoost, MLPSequence, and RidgeRegression for ${selectedMeter.meter_code}.`);
       return;
     }
@@ -357,6 +563,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
     try {
       const res = await trainStlfModels(selectedMeter.id, horizonHours);
       setForecastData(res);
+      setDisplayedHorizonHours(horizonHours);
       const [anomRes, featRes, tariffRes] = await Promise.all([
         fetchAnomalies(selectedMeter.id, 'all'),
         fetchFeatureMatrix(selectedMeter.id, 8),
@@ -367,7 +574,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
       setTariffProj(tariffRes);
       setNotice(`STLF training complete. Production model: ${res.production_model?.algorithm || 'Ready'}.`);
     } catch (err) {
-      setNotice(errorMessage(err, 'Training requires at least 24 hourly telemetry points.'));
+      setNotice(errorMessage(err, 'Training requires at least 24 hourly telemetry points.'), true);
     } finally {
       setBusy('');
     }
@@ -378,7 +585,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
     e.target.value = '';
     if (!file || !selectedMeter) return;
     if (isDemo) {
-      setNotice('Telemetry CSV import runs against the live FastAPI service. Using simulated demo stream.');
+      setNotice('Telemetry CSV import runs against the live FastAPI service. Sign in to upload real meter telemetry.');
       return;
     }
     setBusy('csv');
@@ -387,7 +594,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
       setNotice(res.message);
       await loadMeterDetails(selectedMeter.id, horizonHours);
     } catch (err) {
-      setNotice(errorMessage(err, 'Failed to import telemetry CSV.'));
+      setNotice(errorMessage(err, 'Failed to import telemetry CSV.'), true);
     } finally {
       setBusy('');
     }
@@ -404,16 +611,21 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
           production_model: models.find((m) => m.is_production) || prev.production_model,
         };
       });
+      setNotice('Switched active prediction model in demo session.');
       return;
     }
     setBusy('promote');
     try {
       await promoteMlModel(modelId);
-      const fc = await generateMeterForecast(selectedMeter.id, horizonHours);
+      const [fc, tp] = await Promise.all([
+        generateMeterForecast(selectedMeter.id, horizonHours),
+        fetchTariffProjection(selectedMeter.id),
+      ]);
       setForecastData(fc);
+      setTariffProj(tp);
       setNotice('Promoted selected model to production and regenerated forecasts.');
     } catch (err) {
-      setNotice(errorMessage(err, 'Failed to promote model.'));
+      setNotice(errorMessage(err, 'Failed to promote model.'), true);
     } finally {
       setBusy('');
     }
@@ -422,6 +634,12 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
   const handleScanAnomalies = async () => {
     if (!selectedMeter) return;
     if (isDemo) {
+      const freshState = buildDemoSmartGridState(selectedMeter, horizonHours, { anomalyProfile, slabs: demoSlabs });
+      setAnomalies((prev) => {
+        const existingKeys = new Set(prev.map((a) => `${a.anomaly_type}:${a.detected_at}`));
+        const additions = freshState.anomalies.filter((a) => !existingKeys.has(`${a.anomaly_type}:${a.detected_at}`));
+        return [...additions, ...prev];
+      });
       setNotice('Hybrid Isolation Forest + 3-sigma scan refreshed.');
       return;
     }
@@ -431,30 +649,39 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
       setAnomalies(updated);
       setNotice(`Hybrid anomaly scan completed (${updated.length} alerts).`);
     } catch (err) {
-      setNotice(errorMessage(err, 'Anomaly scan failed.'));
+      setNotice(errorMessage(err, 'Anomaly scan failed.'), true);
     } finally {
       setBusy('');
     }
   };
 
   const handleResolveAnomaly = async (alertId, nextStatus, note = '') => {
+    const cleanNote = note.trim();
+    if (nextStatus === 'resolved' && cleanNote.length < 3) {
+      setResolveModalError('Enter a short description of what was fixed (at least 3 characters).');
+      return;
+    }
+    setResolveModalError('');
     if (isDemo) {
       setAnomalies((prev) => prev.map((a) => (
-        a.id === alertId ? { ...a, status: nextStatus, resolution_note: note || a.resolution_note } : a
+        a.id === alertId ? { ...a, status: nextStatus, resolution_note: cleanNote || a.resolution_note } : a
       )));
       setResolveTarget(null);
       setResolutionNote('');
+      setNotice(`Demo alert marked as ${nextStatus === 'acknowledged' ? 'seen' : nextStatus}.`);
       return;
     }
     setBusy('resolve');
     try {
-      const updated = await resolveAnomaly(alertId, { status: nextStatus, resolution_note: note });
+      const updated = await resolveAnomaly(alertId, { status: nextStatus, resolution_note: cleanNote });
       setAnomalies((prev) => prev.map((a) => (a.id === alertId ? updated : a)));
       setResolveTarget(null);
       setResolutionNote('');
-      setNotice(`Alert marked as ${nextStatus}.`);
+      setNotice(`Alert marked as ${nextStatus === 'acknowledged' ? 'seen' : nextStatus}.`);
     } catch (err) {
-      setNotice(errorMessage(err, 'Could not update anomaly status.'));
+      const msg = errorMessage(err, 'Could not update anomaly status.');
+      if (resolveTarget) setResolveModalError(msg);
+      else setNotice(msg, true);
     } finally {
       setBusy('');
     }
@@ -463,8 +690,9 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
   const handleRunBenchmark = async () => {
     if (!selectedMeter) return;
     if (isDemo) {
-      loadDemoMeterState(selectedMeter, horizonHours);
-      setNotice('Synthetic anomaly benchmark executed.');
+      const state = buildDemoSmartGridState(selectedMeter, horizonHours, { anomalyProfile, slabs: demoSlabs });
+      setBenchmark(state.benchmark);
+      setNotice(`Alert accuracy benchmark executed (F1-Score ${(state.benchmark.f1_score * 100).toFixed(1)}%).`);
       return;
     }
     setBusy('benchmark');
@@ -473,7 +701,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
       setBenchmark(res);
       setNotice(`Benchmark complete: F1-Score ${(res.f1_score * 100).toFixed(1)}%.`);
     } catch (err) {
-      setNotice(errorMessage(err, 'Benchmark failed.'));
+      setNotice(errorMessage(err, 'Benchmark failed.'), true);
     } finally {
       setBusy('');
     }
@@ -494,7 +722,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
     if (isDemo) {
       const tsIso = now.toISOString();
       const newPoint = {
-        id: Date.now(),
+        id: nextDemoSeq(),
         meter_id: selectedMeter.id,
         recorded_at: tsIso,
         active_power_kw: packetSpec.active_power_kw,
@@ -510,7 +738,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
       if (kind !== 'normal') {
         const typeMap = { spike: 'peak_spike', sag: 'voltage_sag', drop: 'sensor_drop' };
         setAnomalies((prev) => [{
-          id: Date.now(),
+          id: nextDemoSeq(),
           organization_id: 9001,
           meter_id: selectedMeter.id,
           meter_code: selectedMeter.meter_code,
@@ -545,54 +773,117 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
       setNotice(res.message);
       await loadMeterDetails(selectedMeter.id, horizonHours);
     } catch (err) {
-      setNotice(errorMessage(err, 'Live packet ingestion failed.'));
+      setNotice(errorMessage(err, 'Live packet ingestion failed.'), true);
     } finally {
       setBusy('');
     }
   };
 
+  const applyDemoSlabsUpdate = (nextSlabs) => {
+    setDemoSlabs(nextSlabs);
+    if (!selectedMeter || !forecastData) return;
+    const fallbackRate = nextSlabs[0]?.rate_per_kwh ?? 8.5;
+    let totalCost = 0;
+    const updatedForecast = (forecastData.forecast_series || []).map((point) => {
+      const h = new Date(point.target_timestamp).getHours();
+      const matched = nextSlabs.find((s) => slabCoversHour(s, h));
+      const rate = Number(matched?.rate_per_kwh ?? fallbackRate);
+      const cost = Number((Number(point.predicted_kw || 0) * rate).toFixed(2));
+      totalCost += cost;
+      return { ...point, tariff_rate: rate, projected_cost: cost };
+    });
+    setForecastData((prev) => prev ? {
+      ...prev,
+      forecast_series: updatedForecast,
+      total_projected_cost: Number(totalCost.toFixed(0)),
+    } : prev);
+    setTariffProj(computeDemoTariffProjection(
+      selectedMeter,
+      forecastData.actual_series || [],
+      updatedForecast,
+      nextSlabs,
+    ));
+  };
+
   const handleCreateSlab = async (e) => {
     e.preventDefault();
+    const slabName = slabDraft.slab_name.trim();
+    const startHour = Number(slabDraft.start_hour);
+    const endHour = Number(slabDraft.end_hour);
+    const ratePerKwh = Number(slabDraft.rate_per_kwh);
+    if (slabName.length < 2) {
+      setSlabModalError('Time window name must be at least 2 characters.');
+      return;
+    }
+    if (!Number.isFinite(ratePerKwh) || ratePerKwh < 0) {
+      setSlabModalError('Enter a valid electricity rate (0 or higher).');
+      return;
+    }
+    setSlabModalError('');
+
     if (isDemo) {
-      setNotice('Tariff slab previewed in demo mode.');
+      const created = {
+        id: nextDemoSeq(),
+        organization_id: 9001,
+        slab_name: slabName,
+        start_hour: startHour,
+        end_hour: endHour,
+        rate_per_kwh: ratePerKwh,
+        is_peak: Boolean(slabDraft.is_peak),
+      };
+      applyDemoSlabsUpdate([...demoSlabs, created]);
       setSlabModal(false);
+      setSlabDraft({ slab_name: '', start_hour: 17, end_hour: 21, rate_per_kwh: 11.5, is_peak: true });
+      setNotice(`Added "${created.slab_name}" rate slab in demo session.`);
       return;
     }
     setBusy('slab');
     try {
       await createTariffSlab({
-        slab_name: slabDraft.slab_name.trim(),
-        start_hour: Number(slabDraft.start_hour),
-        end_hour: Number(slabDraft.end_hour),
-        rate_per_kwh: Number(slabDraft.rate_per_kwh),
+        slab_name: slabName,
+        start_hour: startHour,
+        end_hour: endHour,
+        rate_per_kwh: ratePerKwh,
         is_peak: Boolean(slabDraft.is_peak),
       });
       setSlabModal(false);
+      setSlabModalError('');
       setSlabDraft({ slab_name: '', start_hour: 17, end_hour: 21, rate_per_kwh: 11.5, is_peak: true });
+      const updatedSlabs = await fetchTariffSlabs().catch(() => []);
+      setLiveSlabs(updatedSlabs);
       if (selectedMeter) {
         setTariffProj(await fetchTariffProjection(selectedMeter.id));
       }
       setNotice('Added Time-of-Use tariff slab.');
     } catch (err) {
-      setNotice(errorMessage(err, 'Could not add tariff slab.'));
+      setSlabModalError(errorMessage(err, 'Could not add tariff slab.'));
     } finally {
       setBusy('');
     }
   };
 
   const handleDeleteSlab = async (slabId) => {
-    if (isDemo || !selectedMeter) return;
+    if (isDemo) {
+      const nextSlabs = demoSlabs.filter((s) => s.id !== slabId);
+      applyDemoSlabsUpdate(nextSlabs);
+      setNotice('Removed demo tariff slab.');
+      return;
+    }
     try {
       await deleteTariffSlab(slabId);
-      setTariffProj(await fetchTariffProjection(selectedMeter.id));
+      const updatedSlabs = await fetchTariffSlabs().catch(() => []);
+      setLiveSlabs(updatedSlabs);
+      if (selectedMeter) {
+        setTariffProj(await fetchTariffProjection(selectedMeter.id));
+      }
+      setNotice('Removed Time-of-Use tariff slab.');
     } catch (err) {
-      setNotice(errorMessage(err, 'Could not delete slab.'));
+      setNotice(errorMessage(err, 'Could not delete slab.'), true);
     }
   };
 
   const handleDownloadPdf = async () => {
     if (isDemo) {
-      // Download CSV fallback in static demo mode (or print-friendly view)
       handleDownloadCsv();
       setNotice('Downloaded audit CSV in demo mode (live PDF report requires API backend).');
       return;
@@ -608,7 +899,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
       URL.revokeObjectURL(url);
       setNotice('Downloaded SyncSpace Energy Audit PDF report.');
     } catch (err) {
-      setNotice(errorMessage(err, 'Failed to download PDF report.'));
+      setNotice(errorMessage(err, 'Failed to download PDF report.'), true);
     } finally {
       setBusy('');
     }
@@ -643,7 +934,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      setNotice(errorMessage(err, 'Failed to export audit CSV.'));
+      setNotice(errorMessage(err, 'Failed to export audit CSV.'), true);
     }
   };
 
@@ -698,14 +989,14 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
   const prodModel = forecastData?.production_model;
 
   return (
-    <section id="smart-grid" data-section className="ss-smart-grid-section" style={{ marginTop: '36px' }}>
+    <section id="smart-grid" data-section className="ss-smart-grid-section">
       <div className="ss-section-caption">
         <span>SMART METERS &amp; ALERTS</span>
-        <span>04 — PREDICTIONS</span>
+        <span>FORECASTING &amp; TELEMETRY</span>
       </div>
 
       <div className="ss-card ss-smart-grid-card">
-        <div className="ss-card-heading" style={{ flexWrap: 'wrap', gap: '14px' }}>
+        <div className="ss-card-heading ss-sg-main-head">
           <div>
             <div className="ss-kicker"><span className="ss-kicker-dot" /> POWER FORECAST &amp; PROBLEM ALERTS</div>
             <h2>Smart Meter Forecast &amp; Unusual Usage Alerts</h2>
@@ -714,7 +1005,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
               and see cheaper times of day to run heavy appliances.
             </p>
           </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+          <div className="ss-sg-head-actions">
             <button type="button" className="ss-btn-subtle" onClick={handleDownloadPdf} disabled={Boolean(busy)}>
               <FileText size={14} /> Report PDF
             </button>
@@ -722,7 +1013,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
               <Download size={14} /> Report CSV
             </button>
             {canManage && (
-              <button type="button" className="ss-button ss-button-primary" onClick={() => setMeterModal(true)}>
+              <button type="button" className="ss-button ss-button-primary" onClick={openAddMeterModal}>
                 <Plus size={14} /> Add Meter
               </button>
             )}
@@ -730,30 +1021,29 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
         </div>
 
         {notice && (
-          <div className="ss-sg-notice" role="status">
-            <span>{notice}</span>
-            <button type="button" onClick={() => setNotice('')} aria-label="Dismiss notice"><X size={13} /></button>
+          <div className={'ss-sg-notice' + (notice.isError ? ' is-error' : '')} role={notice.isError ? 'alert' : 'status'}>
+            <span>{notice.text}</span>
+            <button type="button" onClick={() => setNotice('')} aria-label="Dismiss notice"><X size={14} /></button>
           </div>
         )}
 
-        {/* 3-Step Guided Pipeline Status */}
         <div className="ss-sg-steps" aria-label="Forecasting workflow progress">
           <div className={'ss-sg-step' + (selectedMeter ? ' is-done' : '')}>
-            <span className="ss-sg-step-num">{selectedMeter ? '✓' : '1'}</span>
+            <span className="ss-sg-step-num">{selectedMeter ? <Check size={14} aria-hidden="true" /> : '1'}</span>
             <div>
               <strong>1. Add a Meter</strong>
               <small>{selectedMeter ? `${selectedMeter.meter_code} ready` : 'Add your main meter or room meter'}</small>
             </div>
           </div>
           <div className={'ss-sg-step' + ((forecastData?.actual_series?.length || 0) >= 24 ? ' is-done' : '')}>
-            <span className="ss-sg-step-num">{(forecastData?.actual_series?.length || 0) >= 24 ? '✓' : '2'}</span>
+            <span className="ss-sg-step-num">{(forecastData?.actual_series?.length || 0) >= 24 ? <Check size={14} aria-hidden="true" /> : '2'}</span>
             <div>
               <strong>2. Load Power Readings</strong>
-              <small>{forecastData?.actual_series?.length ? `${forecastData.actual_series.length} hourly readings loaded` : 'Try 14-day sample or upload CSV'}</small>
+              <small>{(featureSummary?.hourly_points || forecastData?.actual_series?.length) ? `${featureSummary?.hourly_points ?? forecastData?.actual_series?.length} hourly readings loaded` : 'Try 14-day sample or upload CSV'}</small>
             </div>
           </div>
           <div className={'ss-sg-step' + (prodModel ? ' is-done' : '')}>
-            <span className="ss-sg-step-num">{prodModel ? '✓' : '3'}</span>
+            <span className="ss-sg-step-num">{prodModel ? <Check size={14} aria-hidden="true" /> : '3'}</span>
             <div>
               <strong>3. Predict &amp; Spot Issues</strong>
               <small>{prodModel ? `${prodModel.algorithm} active (Error ${prodModel.mape_score?.toFixed(1)}%)` : 'Predict power & flag unusual spikes'}</small>
@@ -761,26 +1051,72 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
           </div>
         </div>
 
-        {/* Meter Selector & Action Toolbar */}
         <div className="ss-sg-toolbar">
           <div className="ss-sg-meter-select">
             <label htmlFor="ss-meter-picker">SELECTED METER</label>
-            <select
-              id="ss-meter-picker"
-              value={selectedMeter?.id || ''}
-              onChange={(e) => handleSelectMeter(e.target.value)}
-              disabled={meters.length === 0}
-            >
-              {meters.length === 0 ? (
-                <option value="">No smart meters added yet</option>
-              ) : (
-                meters.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.meter_code} · {m.zone_name} ({m.meter_type}, {m.rated_capacity_kw} kW)
-                  </option>
-                ))
+            <div className="ss-sg-meter-picker-row">
+              <select
+                id="ss-meter-picker"
+                value={selectedMeter?.id || ''}
+                onChange={(e) => handleSelectMeter(e.target.value)}
+                disabled={meters.length === 0}
+              >
+                {meters.length === 0 ? (
+                  <option value="">No smart meters added yet</option>
+                ) : (
+                  meters.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.meter_code} · {m.zone_name} ({m.meter_type}, {m.rated_capacity_kw} kW)
+                    </option>
+                  ))
+                )}
+              </select>
+              {canManage && selectedMeter && (
+                <div className="ss-sg-meter-manage">
+                  <button
+                    type="button"
+                    className="ss-btn-subtle"
+                    onClick={openEditMeterModal}
+                    disabled={Boolean(busy)}
+                    aria-label={`Edit meter ${selectedMeter.meter_code}`}
+                    title="Edit selected meter"
+                  >
+                    <Edit3 size={13} /> Edit
+                  </button>
+                  {confirmDeleteMeterId === selectedMeter.id ? (
+                    <div className="ss-inline-confirm">
+                      <button
+                        type="button"
+                        className="ss-inline-confirm-danger"
+                        onClick={handleDeleteMeter}
+                        disabled={Boolean(busy)}
+                      >
+                        Confirm delete
+                      </button>
+                      <button
+                        type="button"
+                        className="ss-inline-confirm-cancel"
+                        onClick={() => setConfirmDeleteMeterId(null)}
+                        disabled={Boolean(busy)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="ss-btn-subtle is-danger"
+                      onClick={() => setConfirmDeleteMeterId(selectedMeter.id)}
+                      disabled={Boolean(busy)}
+                      aria-label={`Delete meter ${selectedMeter.meter_code}`}
+                      title="Delete selected meter"
+                    >
+                      <Trash2 size={13} /> Delete
+                    </button>
+                  )}
+                </div>
               )}
-            </select>
+            </div>
           </div>
 
           <div className="ss-sg-actions-row">
@@ -819,7 +1155,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                   ref={csvInputRef}
                   type="file"
                   accept=".csv,text/csv"
-                  style={{ display: 'none' }}
+                  className="ss-hidden-input"
                   onChange={handleCsvUpload}
                 />
                 <button
@@ -843,23 +1179,51 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
           </div>
         </div>
 
-        {/* Empty State if no meters */}
         {!selectedMeter ? (
-          <div className="ss-chart-empty" style={{ margin: '20px 0' }}>
-            <div className="ss-empty-mark"><Gauge size={22} /></div>
-            <strong>No meters added yet</strong>
-            <p style={{ margin: '6px 0 16px', color: '#798076', fontSize: '13px', maxWidth: '520px' }}>
-              Add a meter (Main Building, AC, Lighting, or Lab) and load a 14-day sample or upload a CSV to predict upcoming electricity use and spot problems.
-            </p>
+          <div className="ss-sg-empty-stack">
+            <div className="ss-chart-empty ss-chart-empty-spaced">
+              <div className="ss-empty-mark"><Gauge size={22} /></div>
+              <strong>No meters added yet</strong>
+              <p className="ss-chart-empty-copy">
+                Add a meter (Main Building, AC, Lighting, or Lab) and load a 14-day sample or upload a CSV to predict upcoming electricity use and spot problems.
+              </p>
+              {canManage && (
+                <button type="button" className="ss-button ss-button-primary" onClick={openAddMeterModal}>
+                  <Plus size={14} /> Add First Meter
+                </button>
+              )}
+            </div>
+
             {canManage && (
-              <button type="button" className="ss-button ss-button-primary" onClick={() => setMeterModal(true)}>
-                <Plus size={14} /> Add First Meter
-              </button>
+              <div className="ss-sg-subcard">
+                <div className="ss-sg-subhead">
+                  <div>
+                    <h3>Time-of-Day Tariff Slabs</h3>
+                    <small>Configure peak and off-peak rate windows before connecting a meter.</small>
+                  </div>
+                  <button type="button" className="ss-btn-subtle" onClick={() => { setSlabModalError(''); setSlabModal(true); }}>
+                    <Plus size={13} /> Add Time Rate
+                  </button>
+                </div>
+                {(isDemo ? demoSlabs : liveSlabs).length ? (
+                  <div className="ss-sg-chip-row">
+                    {(isDemo ? demoSlabs : liveSlabs).map((slab) => (
+                      <span key={slab.id} className="ss-sg-slab-chip">
+                        {slab.slab_name} ({slab.start_hour}:00–{slab.end_hour}:59 · ₹{slab.rate_per_kwh})
+                        <button type="button" onClick={() => handleDeleteSlab(slab.id)} aria-label={`Delete ${slab.slab_name}`}>
+                          <Trash2 size={12} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="ss-sg-muted">No custom time-of-day slabs configured yet.</p>
+                )}
+              </div>
             )}
           </div>
         ) : (
           <>
-            {/* KPI Strip */}
             <div className="ss-sg-kpi-grid">
               <div className="ss-sub-metric">
                 <small>Latest Power Draw</small>
@@ -882,7 +1246,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                 </span>
               </div>
               <div className="ss-sub-metric">
-                <small>Next {horizonHours === 168 ? '7-Day' : horizonHours === 72 ? '3-Day' : '24h'} Est. Bill</small>
+                <small>Next {displayedHorizonHours === 168 ? '7-Day' : displayedHorizonHours === 72 ? '3-Day' : '24h'} Est. Bill</small>
                 <strong>
                   ₹{(forecastData?.total_projected_cost || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                 </strong>
@@ -893,7 +1257,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
               </div>
               <div className="ss-sub-metric">
                 <small>Unusual Usage Alerts</small>
-                <strong style={{ color: openCount > 0 ? '#b54724' : '#386629' }}>
+                <strong className={openCount > 0 ? 'is-over-plan' : 'is-within-plan'}>
                   {openCount} <span>open</span>
                 </strong>
                 <span>{anomalies.length} total issues spotted</span>
@@ -923,11 +1287,10 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
               </div>
             )}
 
-            {/* Interactive Zoomable Forecast vs Actual Chart */}
             <div className="ss-sg-chart-box">
               <div className="ss-sg-chart-head">
                 <div>
-                  <strong>Past Power Use vs. Next {horizonHours === 168 ? '7-Day' : horizonHours === 72 ? '3-Day' : '24-Hour'} Prediction</strong>
+                  <strong>Past Power Use vs. Next {displayedHorizonHours === 168 ? '7-Day' : displayedHorizonHours === 72 ? '3-Day' : '24-Hour'} Prediction</strong>
                   <small>Drag the slider below the chart to zoom in on specific hours or red alert dots.</small>
                 </div>
                 <span className="ss-sg-tariff-pill">
@@ -936,19 +1299,19 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
               </div>
 
               {chartData.length === 0 ? (
-                <div className="ss-chart-empty" style={{ margin: '16px 0' }}>
+                <div className="ss-chart-empty ss-chart-empty-spaced">
                   <strong>No readings yet for {selectedMeter.meter_code}</strong>
-                  <span style={{ fontSize: '12px', color: '#798076' }}>
+                  <span className="ss-chart-empty-copy">
                     Click &ldquo;Load 14-Day Sample&rdquo; or &ldquo;Import CSV&rdquo; above to see the chart and forecast.
                   </span>
                 </div>
               ) : (
-                <div style={{ width: '100%', height: 340 }}>
-                  <ResponsiveContainer width="100%" height="100%">
+                <div className="ss-chart-wrap-340">
+                  <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                     <ComposedChart data={chartData} margin={{ top: 12, right: 20, left: -5, bottom: 8 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e1e3d8" vertical={false} />
-                      <XAxis dataKey="label" stroke="#798076" fontSize={10} minTickGap={24} tickLine={false} />
-                      <YAxis stroke="#798076" fontSize={11} tickLine={false} unit=" kW" />
+                      <XAxis dataKey="label" stroke="#798076" fontSize={12} minTickGap={24} tickLine={false} />
+                      <YAxis stroke="#798076" fontSize={12} tickLine={false} unit=" kW" />
                       <Tooltip content={<SmartGridTooltip />} />
                       <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '6px' }} />
                       <Area
@@ -991,8 +1354,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
               )}
             </div>
 
-            {/* Sub-panel Navigation Tabs */}
-            <div className="ss-filter-tabs" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', margin: '18px 0 14px' }}>
+            <div className="ss-filter-tabs ss-sg-subtabs" role="tablist" aria-label="Meter analysis sections">
               <button
                 type="button"
                 className={'ss-tab-pill' + (activeTab === 'models' ? ' is-active' : '')}
@@ -1016,13 +1378,12 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
               </button>
             </div>
 
-            {/* TAB 1: Model Evaluation & Feature Engineering */}
             {activeTab === 'models' && (
               <div className="ss-sg-panel-stack">
                 <div className="ss-sg-subcard">
                   <div className="ss-sg-subhead">
                     <h3>Forecast Methods Compared</h3>
-                    <small>SyncSpace tests 3 prediction methods automatically and selects the most accurate one (lowest typical diff kW / RMSE wins).</small>
+                    <small>SyncSpace tests 3 prediction methods automatically and selects the most accurate one (lowest typical diff kW wins).</small>
                   </div>
                   {(!forecastData?.models || forecastData.models.length === 0) ? (
                     <p className="ss-sg-muted">No forecasts run yet. Load 14-day sample readings and click &ldquo;Predict &amp; Scan&rdquo;.</p>
@@ -1058,7 +1419,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                                 {m.is_production ? (
                                   <span className="ss-sg-badge-prod"><CheckCircle2 size={12} /> Active</span>
                                 ) : canManage ? (
-                                  <button type="button" className="ss-sg-link-btn" onClick={() => handlePromoteModel(m.id)}>
+                                  <button type="button" className="ss-sg-link-btn" onClick={() => handlePromoteModel(m.id)} disabled={Boolean(busy)}>
                                     Use This
                                   </button>
                                 ) : (
@@ -1118,16 +1479,15 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
               </div>
             )}
 
-            {/* TAB 2: Hybrid Anomaly Surveillance & Benchmark */}
             {activeTab === 'anomalies' && (
               <div className="ss-sg-panel-stack">
                 <div className="ss-sg-subcard">
-                  <div className="ss-sg-subhead" style={{ flexWrap: 'wrap', gap: '10px' }}>
+                  <div className="ss-sg-subhead ss-sg-subhead-wrap">
                     <div>
                       <h3>Unusual Usage Alerts</h3>
                       <small>Automatically flags sudden power jumps, overnight waste, low voltage, or meter dropouts.</small>
                     </div>
-                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <div className="ss-sg-chip-row">
                       {['all', 'open', 'acknowledged', 'resolved'].map((st) => (
                         <button
                           key={st}
@@ -1185,15 +1545,10 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                                 <td>{new Date(a.detected_at).toLocaleString('en-IN', { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</td>
                                 <td><code>{a.anomaly_type.replaceAll('_', ' ')}</code><small>{a.detection_method}</small></td>
                                 <td>
-                                  <span style={{
-                                    padding: '2px 8px',
-                                    borderRadius: '10px',
-                                    fontSize: '11px',
-                                    fontWeight: 600,
-                                    background: sevStyle.bg,
-                                    color: sevStyle.text,
-                                    border: `1px solid ${sevStyle.border}`,
-                                  }}>
+                                  <span
+                                    className="ss-sg-severity-pill"
+                                    style={{ background: sevStyle.bg, color: sevStyle.text, borderColor: sevStyle.border }}
+                                  >
                                     {a.severity.toUpperCase()}
                                   </span>
                                 </td>
@@ -1208,11 +1563,12 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                                 </td>
                                 <td>
                                   {canManage && a.status !== 'resolved' ? (
-                                    <div style={{ display: 'flex', gap: '6px' }}>
+                                    <div className="ss-sg-inline-actions">
                                       {a.status === 'open' && (
                                         <button
                                           type="button"
                                           className="ss-sg-link-btn"
+                                          disabled={Boolean(busy)}
                                           onClick={() => handleResolveAnomaly(a.id, 'acknowledged', 'Investigating alert')}
                                         >
                                           Mark Seen
@@ -1221,7 +1577,9 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                                       <button
                                         type="button"
                                         className="ss-sg-link-btn"
+                                        disabled={Boolean(busy)}
                                         onClick={() => {
+                                          setResolveModalError('');
                                           setResolveTarget(a);
                                           setResolutionNote(a.resolution_note || '');
                                         }}
@@ -1244,7 +1602,6 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
               </div>
             )}
 
-            {/* TAB 3: ToU Tariff Slabs & Cost Optimization */}
             {activeTab === 'tariffs' && (
               <div className="ss-sg-panel-stack">
                 <div className="ss-sg-subcard">
@@ -1257,7 +1614,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                       </small>
                     </div>
                     {canManage && (
-                      <button type="button" className="ss-btn-subtle" onClick={() => setSlabModal(true)}>
+                      <button type="button" className="ss-btn-subtle" onClick={() => { setSlabModalError(''); setSlabModal(true); }}>
                         <Plus size={13} /> Add Time Rate
                       </button>
                     )}
@@ -1281,7 +1638,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                             <tr key={`${s.slab_name}-${s.hours_range}-${idx}`}>
                               <td>
                                 <strong>{s.slab_name}</strong>
-                                {s.is_peak && <small style={{ color: '#b54724' }}>High-Cost Peak Hours</small>}
+                                {s.is_peak && <small className="is-peak-note">High-Cost Peak Hours</small>}
                               </td>
                               <td>{s.hours_range}</td>
                               <td>₹{s.rate_per_kwh.toFixed(2)}</td>
@@ -1297,13 +1654,13 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                     <p className="ss-sg-muted">No time-of-day rates set up yet.</p>
                   )}
 
-                  {canManage && tariffProj?.slabs?.length > 0 && !isDemo && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '12px' }}>
+                  {canManage && tariffProj?.slabs?.length > 0 && (
+                    <div className="ss-sg-chip-row ss-sg-chip-row-spaced">
                       {tariffProj.slabs.map((slab) => (
                         <span key={slab.id} className="ss-sg-slab-chip">
                           {slab.slab_name} ({slab.start_hour}:00–{slab.end_hour}:59 · ₹{slab.rate_per_kwh})
                           <button type="button" onClick={() => handleDeleteSlab(slab.id)} aria-label={`Delete ${slab.slab_name}`}>
-                            <Trash2 size={11} />
+                            <Trash2 size={12} />
                           </button>
                         </span>
                       ))}
@@ -1317,11 +1674,11 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                       <h3>Ways to Lower Peak-Hour Costs</h3>
                       <small>Move heavy appliance usage out of expensive evening hours to save money</small>
                     </div>
-                    <div style={{ display: 'grid', gap: '10px' }}>
+                    <div className="ss-modal-stack">
                       {tariffProj.recommendations.map((rec, idx) => (
-                        <div key={idx} className="ss-sg-rec-item">
+                        <div key={rec.title || idx} className="ss-sg-rec-item">
                           <div>
-                            <strong><AlertTriangle size={14} style={{ display: 'inline', marginRight: '6px', color: '#b54724' }} />{rec.title}</strong>
+                            <strong><AlertTriangle size={14} className="ss-sg-rec-icon" />{rec.title}</strong>
                             <p>{rec.rationale}</p>
                           </div>
                           <div className="ss-sg-rec-save">
@@ -1339,20 +1696,27 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
         )}
       </div>
 
-      {/* Register Smart Meter Modal */}
       {meterModal && (
-        <div className="ss-modal-backdrop" onClick={() => setMeterModal(false)}>
-          <div className="ss-modal" role="dialog" aria-modal="true" aria-label="Add Smart Meter" onClick={(e) => e.stopPropagation()}>
+        <div className="ss-modal-backdrop" onClick={closeMeterModal}>
+          <div className="ss-modal" role="dialog" aria-modal="true" aria-labelledby="ss-sg-meter-modal-title" onClick={(e) => e.stopPropagation()}>
             <div className="ss-modal-head">
-              <h3>Add a Meter</h3>
-              <button type="button" className="ss-modal-close" onClick={() => setMeterModal(false)}>✕</button>
+              <h3 id="ss-sg-meter-modal-title">{editingMeter ? `Edit Meter ${editingMeter.meter_code}` : 'Add a Meter'}</h3>
+              <button type="button" className="ss-modal-close" onClick={closeMeterModal} aria-label="Close meter form">
+                <X size={16} />
+              </button>
             </div>
-            <form onSubmit={handleCreateMeter} className="ss-modal-form">
+            <form onSubmit={handleSaveMeter} className="ss-modal-form">
+              {meterModalError && (
+                <div className="ss-feedback-banner is-error" role="alert">{meterModalError}</div>
+              )}
               <div className="ss-modal-form-row">
                 <label className="ss-form-field">
                   <span>METER ID / CODE</span>
                   <input
                     required
+                    minLength="2"
+                    maxLength="40"
+                    disabled={Boolean(editingMeter)}
                     placeholder="MTR-MAIN-01"
                     value={meterDraft.meter_code}
                     onChange={(e) => setMeterDraft({ ...meterDraft, meter_code: e.target.value })}
@@ -1362,6 +1726,8 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                   <span>AREA / ROOM NAME</span>
                   <input
                     required
+                    minLength="2"
+                    maxLength="100"
                     placeholder="Main Building or Lab"
                     value={meterDraft.zone_name}
                     onChange={(e) => setMeterDraft({ ...meterDraft, zone_name: e.target.value })}
@@ -1382,8 +1748,8 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                   <span>MAX CAPACITY (kW)</span>
                   <input
                     type="number"
-                    min="1"
-                    step="0.5"
+                    min="0.1"
+                    step="any"
                     required
                     value={meterDraft.rated_capacity_kw}
                     onChange={(e) => setMeterDraft({ ...meterDraft, rated_capacity_kw: e.target.value })}
@@ -1394,6 +1760,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                 <label className="ss-form-field">
                   <span>LOCATION NOTE</span>
                   <input
+                    maxLength="120"
                     placeholder="Ground Floor Panel"
                     value={meterDraft.location_tag}
                     onChange={(e) => setMeterDraft({ ...meterDraft, location_tag: e.target.value })}
@@ -1410,10 +1777,10 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                   </select>
                 </label>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
-                <button type="button" className="ss-btn-subtle" onClick={() => setMeterModal(false)}>Cancel</button>
-                <button type="submit" className="ss-btn-primary" disabled={busy === 'create-meter'}>
-                  Save Meter
+              <div className="ss-modal-actions-end ss-modal-actions-spaced">
+                <button type="button" className="ss-btn-subtle" onClick={closeMeterModal} disabled={busy === 'save-meter'}>Cancel</button>
+                <button type="submit" className="ss-btn-primary" disabled={busy === 'save-meter'}>
+                  {busy === 'save-meter' ? 'Saving…' : editingMeter ? 'Save Changes' : 'Save Meter'}
                 </button>
               </div>
             </form>
@@ -1421,13 +1788,14 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
         </div>
       )}
 
-      {/* Resolve Anomaly Modal */}
       {resolveTarget && (
-        <div className="ss-modal-backdrop" onClick={() => setResolveTarget(null)}>
-          <div className="ss-modal" role="dialog" aria-modal="true" aria-label="Close Alert" onClick={(e) => e.stopPropagation()}>
+        <div className="ss-modal-backdrop" onClick={() => !busy && setResolveTarget(null)}>
+          <div className="ss-modal" role="dialog" aria-modal="true" aria-labelledby="ss-resolve-alert-title" onClick={(e) => e.stopPropagation()}>
             <div className="ss-modal-head">
-              <h3>Close Usage Alert</h3>
-              <button type="button" className="ss-modal-close" onClick={() => setResolveTarget(null)}>✕</button>
+              <h3 id="ss-resolve-alert-title">Close Usage Alert</h3>
+              <button type="button" className="ss-modal-close" onClick={() => !busy && setResolveTarget(null)} aria-label="Close usage alert dialog">
+                <X size={16} />
+              </button>
             </div>
             <form
               onSubmit={(e) => {
@@ -1436,7 +1804,10 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
               }}
               className="ss-modal-form"
             >
-              <p style={{ fontSize: '13px', color: '#566055', margin: '0' }}>
+              {resolveModalError && (
+                <div className="ss-feedback-banner is-error" role="alert">{resolveModalError}</div>
+              )}
+              <p className="ss-modal-intro">
                 Alert: <strong>{resolveTarget.anomaly_type.replaceAll('_', ' ')}</strong> ({resolveTarget.severity}) · Actual {resolveTarget.actual_kw} kW vs Expected {resolveTarget.expected_kw} kW.
               </p>
               <label className="ss-form-field">
@@ -1444,15 +1815,17 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                 <textarea
                   rows={3}
                   required
+                  minLength="3"
+                  maxLength="400"
                   placeholder="e.g., Turned off AC left running overnight and set timer."
                   value={resolutionNote}
                   onChange={(e) => setResolutionNote(e.target.value)}
                 />
               </label>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
-                <button type="button" className="ss-btn-subtle" onClick={() => setResolveTarget(null)}>Cancel</button>
+              <div className="ss-modal-actions-end ss-modal-actions-spaced">
+                <button type="button" className="ss-btn-subtle" onClick={() => setResolveTarget(null)} disabled={busy === 'resolve'}>Cancel</button>
                 <button type="submit" className="ss-btn-primary" disabled={busy === 'resolve'}>
-                  Mark Fixed
+                  {busy === 'resolve' ? 'Saving…' : 'Mark Fixed'}
                 </button>
               </div>
             </form>
@@ -1460,19 +1833,25 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
         </div>
       )}
 
-      {/* Add ToU Tariff Slab Modal */}
       {slabModal && (
-        <div className="ss-modal-backdrop" onClick={() => setSlabModal(false)}>
-          <div className="ss-modal" role="dialog" aria-modal="true" aria-label="Add Time-of-Day Rate" onClick={(e) => e.stopPropagation()}>
+        <div className="ss-modal-backdrop" onClick={() => !busy && setSlabModal(false)}>
+          <div className="ss-modal" role="dialog" aria-modal="true" aria-labelledby="ss-slab-modal-title" onClick={(e) => e.stopPropagation()}>
             <div className="ss-modal-head">
-              <h3>Add Time-of-Day Electricity Rate</h3>
-              <button type="button" className="ss-modal-close" onClick={() => setSlabModal(false)}>✕</button>
+              <h3 id="ss-slab-modal-title">Add Time-of-Day Electricity Rate</h3>
+              <button type="button" className="ss-modal-close" onClick={() => !busy && setSlabModal(false)} aria-label="Close tariff slab form">
+                <X size={16} />
+              </button>
             </div>
             <form onSubmit={handleCreateSlab} className="ss-modal-form">
+              {slabModalError && (
+                <div className="ss-feedback-banner is-error" role="alert">{slabModalError}</div>
+              )}
               <label className="ss-form-field">
                 <span>TIME WINDOW NAME</span>
                 <input
                   required
+                  minLength="2"
+                  maxLength="80"
                   placeholder="Evening Peak"
                   value={slabDraft.slab_name}
                   onChange={(e) => setSlabDraft({ ...slabDraft, slab_name: e.target.value })}
@@ -1507,13 +1886,13 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                 <input
                   type="number"
                   min="0"
-                  step="0.1"
+                  step="any"
                   required
                   value={slabDraft.rate_per_kwh}
                   onChange={(e) => setSlabDraft({ ...slabDraft, rate_per_kwh: e.target.value })}
                 />
               </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px' }}>
+              <label className="ss-sg-checkbox-label">
                 <input
                   type="checkbox"
                   checked={slabDraft.is_peak}
@@ -1521,10 +1900,10 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                 />
                 This is an expensive Peak-Hour window
               </label>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
-                <button type="button" className="ss-btn-subtle" onClick={() => setSlabModal(false)}>Cancel</button>
+              <div className="ss-modal-actions-end ss-modal-actions-spaced">
+                <button type="button" className="ss-btn-subtle" onClick={() => setSlabModal(false)} disabled={busy === 'slab'}>Cancel</button>
                 <button type="submit" className="ss-btn-primary" disabled={busy === 'slab'}>
-                  Save Rate
+                  {busy === 'slab' ? 'Saving…' : 'Save Rate'}
                 </button>
               </div>
             </form>

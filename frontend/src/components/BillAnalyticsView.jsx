@@ -5,10 +5,13 @@ import {
 import { TrendingUp, TrendingDown, Minus, Sparkles } from 'lucide-react';
 
 export default function BillAnalyticsView({ billTrends, forecast }) {
-
-  const anomaliesCount = useMemo(() => {
-    return (billTrends || []).filter((b) => b.is_anomaly).length;
-  }, [billTrends]);
+  const anomaliesCount = useMemo(
+    () => (billTrends || []).filter((b) => b.is_anomaly).length,
+    [billTrends],
+  );
+  const hasTrends = Boolean(billTrends && billTrends.length > 0);
+  const hasForecast = Boolean(forecast && Number(forecast.predicted_amount) > 0);
+  const trendDirection = forecast?.trend || 'stable';
 
   return (
     <section className="ss-card ss-bill-analytics" id="bill-analytics">
@@ -20,109 +23,102 @@ export default function BillAnalyticsView({ billTrends, forecast }) {
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '14px', margin: '16px 0 24px' }}>
-        {/* Forecast Card */}
-        <div style={{
-          background: 'linear-gradient(135deg, #19362a 0%, #11251c 100%)',
-          color: '#f0f0e8',
-          borderRadius: '10px',
-          padding: '20px',
-          display: 'flex',
-          flexDirection: 'column',
-          justifyContent: 'space-between',
-          border: '1px solid rgba(220,237,203,0.15)',
-        }}>
+      <div className="ss-bill-analytics-cards">
+        <div className="ss-forecast-card">
           <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-              <span style={{ fontSize: '10px', letterSpacing: '0.15em', textTransform: 'uppercase', color: '#adc66c', fontWeight: 700 }}>
-                <Sparkles size={12} style={{ display: 'inline', marginRight: '4px', verticalAlign: '-1px' }} />
+            <div className="ss-forecast-card-head">
+              <span className="ss-forecast-eyebrow">
+                <Sparkles size={13} aria-hidden="true" />
                 ESTIMATED NEXT MONTH BILL
               </span>
-              <span style={{
-                fontSize: '11px',
-                padding: '2px 8px',
-                borderRadius: '12px',
-                background: forecast?.trend === 'increasing' ? 'rgba(216,130,108,0.2)' : forecast?.trend === 'decreasing' ? 'rgba(172,207,101,0.2)' : 'rgba(255,255,255,0.1)',
-                color: forecast?.trend === 'increasing' ? '#d8826c' : forecast?.trend === 'decreasing' ? '#accf65' : '#ccc',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '4px',
-              }}>
-                {forecast?.trend === 'increasing' && <TrendingUp size={11} />}
-                {forecast?.trend === 'decreasing' && <TrendingDown size={11} />}
-                {forecast?.trend === 'stable' && <Minus size={11} />}
-                {forecast?.trend || 'Stable'}
-              </span>
+              {hasForecast && (
+                <span className={`ss-forecast-trend-pill is-${trendDirection}`}>
+                  {trendDirection === 'increasing' && <TrendingUp size={12} />}
+                  {trendDirection === 'decreasing' && <TrendingDown size={12} />}
+                  {trendDirection === 'stable' && <Minus size={12} />}
+                  {trendDirection}
+                </span>
+              )}
             </div>
 
-            <div style={{ fontSize: '26px', fontWeight: 600, color: '#f5f4e9', margin: '8px 0 4px' }}>
-              ₹{(forecast?.predicted_amount || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+            <div className="ss-forecast-amount">
+              {hasForecast
+                ? `₹${Number(forecast.predicted_amount).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
+                : 'Not enough data'}
             </div>
-            <div style={{ fontSize: '13px', color: '#adc66c' }}>
-              ~{(forecast?.predicted_kwh || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })} kWh expected
+            <div className="ss-forecast-kwh">
+              {hasForecast
+                ? `~${Number(forecast.predicted_kwh || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })} kWh expected`
+                : 'Log bills across 2+ months to unlock next-month predictions'}
             </div>
           </div>
 
-          <div style={{ borderTop: '1px solid rgba(240,240,232,0.12)', paddingTop: '12px', marginTop: '16px', display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: 'rgba(240,240,232,0.6)' }}>
+          <div className="ss-forecast-card-foot">
             <span>For Month: <strong>{forecast?.predicted_month || 'Next'}</strong></span>
-            <span>Prediction Confidence: <strong>{((forecast?.confidence_r2 || 0) * 100).toFixed(0)}%</strong></span>
+            <span>Prediction Fit: <strong>{hasForecast ? `${((forecast?.confidence_r2 || 0) * 100).toFixed(0)}%` : '—'}</strong></span>
+          </div>
+          <div className="ss-visually-hidden" aria-live="polite">
+            {hasForecast && anomaliesCount > 0 ? `Next month bill estimated at ₹${Number(forecast.predicted_amount).toLocaleString('en-IN')} with ${anomaliesCount} unusually high bill month${anomaliesCount === 1 ? '' : 's'} detected above 20% above three-month average` : ''}
           </div>
         </div>
 
-        {/* Anomaly Detection Status Card */}
-        <div style={{
-          background: anomaliesCount > 0 ? '#fff8f6' : '#f7faf2',
-          border: `1px solid ${anomaliesCount > 0 ? '#f4cfc4' : '#d2e8b9'}`,
-          borderRadius: '10px',
-          padding: '20px',
-          display: 'flex',
-          flexDirection: 'column',
-          justifyContent: 'space-between',
-        }}>
+        <div className={`ss-anomaly-status-card ${anomaliesCount > 0 ? 'has-anomalies' : 'is-clean'}`} aria-label={anomaliesCount > 0 ? `${anomaliesCount} unusually high bill month${anomaliesCount === 1 ? '' : 's'} detected — these months jumped more than 20% above your three-month average` : 'No unusually high bills detected — all bills within 20% of your recent three-month average'}>
           <div>
-            <span style={{ fontSize: '10px', letterSpacing: '0.15em', textTransform: 'uppercase', color: anomaliesCount > 0 ? '#b54724' : '#386629', fontWeight: 700 }}>
+            <span className={`ss-anomaly-eyebrow ${anomaliesCount > 0 ? 'is-alert' : 'is-ok'}`} aria-hidden="true">
               UNUSUALLY HIGH BILL CHECK
             </span>
-            <div style={{ fontSize: '24px', fontWeight: 600, color: anomaliesCount > 0 ? '#943216' : '#234917', margin: '8px 0 4px' }}>
+            <div className={`ss-anomaly-count ${anomaliesCount > 0 ? 'is-alert' : 'is-ok'}`} aria-hidden="true">
               {anomaliesCount} High-Bill Month{anomaliesCount === 1 ? '' : 's'}
             </div>
-            <p style={{ margin: 0, fontSize: '12px', color: '#566055' }}>
-              {anomaliesCount > 0
-                ? 'These months jumped more than 20% higher than your usual 3-month average.'
-                : 'No unusual spikes found. Your bills stayed within 20% of your recent 3-month average.'}
+            <p className="ss-anomaly-copy">
+              {!hasTrends
+                ? 'Add monthly bills in the Electricity Bills section to detect sudden spending spikes.'
+                : anomaliesCount > 0
+                  ? 'These months jumped more than 20% higher than your usual 3-month average.'
+                  : 'No unusual spikes found. Your bills stayed within 20% of your recent 3-month average.'}
             </p>
           </div>
-          <div style={{ borderTop: '1px solid rgba(0,0,0,0.06)', paddingTop: '10px', marginTop: '12px', fontSize: '11px', color: '#798076' }}>
+          <div className="ss-anomaly-rule" aria-live="polite">
             Rule: Flagged if a month is &gt; 20% above the previous 3 months’ average
           </div>
         </div>
       </div>
 
-      {/* Monthly Chart */}
-      {(!billTrends || billTrends.length === 0) ? (
-        <div className="ss-chart-empty" style={{ margin: '20px 0' }}>
+      {!hasTrends ? (
+        <div className="ss-chart-empty ss-chart-empty-spaced">
           <strong>No bill records available</strong>
-          <span style={{ fontSize: '12px', color: '#798076' }}>Add records to the electricity ledger to visualize expenditure trends.</span>
+          <span className="ss-chart-empty-copy">Add records to the electricity ledger to visualize expenditure trends.</span>
         </div>
       ) : (
-        <div style={{ width: '100%', height: 290, marginTop: '12px' }}>
-          <ResponsiveContainer width="100%" height="100%">
+        <div className="ss-chart-wrap-290">
+          <ResponsiveContainer width="100%" height="100%" minWidth={0}>
             <ComposedChart data={billTrends} margin={{ top: 15, right: 20, left: -5, bottom: 5 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e1e3d8" vertical={false} />
-              <XAxis dataKey="month" stroke="#798076" fontSize={11} tickLine={false} />
-              <YAxis stroke="#798076" fontSize={11} tickLine={false} tickFormatter={(v) => `₹${(v / 1000).toFixed(0)}k`} />
-              <Tooltip
-                contentStyle={{ background: '#162a20', borderColor: 'rgba(197,237,133,0.28)', color: '#f5f4e9', borderRadius: '10px', fontSize: '12px' }}
-                formatter={(val, name, item) => [
-                  `₹${Number(val).toLocaleString('en-IN')}${name === 'Billed Total (₹)' && item.payload.is_anomaly ? ' ⚠ >20% Spike' : ''}`,
-                  name
-                ]}
+              <XAxis dataKey="month" stroke="#798076" fontSize={12} tickLine={false} />
+              <YAxis
+                stroke="#798076"
+                fontSize={12}
+                tickLine={false}
+                tickFormatter={(v) => {
+                  const val = Number(v ?? 0);
+                  if (val >= 1000) return `₹${Number((val / 1000).toFixed(1))}k`;
+                  return `₹${Math.round(val)}`;
+                }}
               />
-              <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '10px' }} />
-              <Bar dataKey="total_amount" name="Billed Total (₹)" radius={[6, 6, 0, 0]} maxBarSize={54}>
+              <Tooltip
+                contentStyle={{ background: 'var(--ss-ink)', borderColor: 'rgba(231,241,219,.24)', color: '#f5f4e9', borderRadius: 'var(--ss-radius-sm, 8px)', fontSize: '12px' }}
+                formatter={(val, name, item) => {
+                  const amount = `₹${Number(val ?? 0).toLocaleString('en-IN')}`;
+                  const anomalyNote = name === 'Billed Total (₹)' && item?.payload?.is_anomaly ? ' (>20% Spike)' : '';
+                  return [amount + anomalyNote, name];
+                }}
+                testId="bill-analytics-tooltip"
+              />
+              <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '10px' }} aria-label="Bill amounts legend" />
+              <Bar dataKey="total_amount" name="Billed Total (₹)" radius={[6, 6, 0, 0]} maxBarSize={54} aria-label="Billed amount bars">
                 {billTrends.map((entry, index) => (
                   <Cell
-                    key={`cell-${index}`}
+                    key={entry.month || `cell-${index}`}
                     fill={entry.is_anomaly ? '#d8826c' : '#19362a'}
                   />
                 ))}
