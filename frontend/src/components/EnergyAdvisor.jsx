@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bot, LoaderCircle, MessageCircle, Send, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { Bot, LoaderCircle, MessageCircle, Send, Sparkles, X } from 'lucide-react';
 import { askEnergyAdvisor, errorMessage } from '../services/api';
+import { answerWorkspaceQuestion } from '../utils/localAdvisor';
 
 const STARTER_QUESTIONS = [
   'Where am I wasting the most electricity?',
@@ -9,11 +10,10 @@ const STARTER_QUESTIONS = [
   'How can I lower my monthly bill?',
 ];
 
-let nextAdvisorMsgId = 1;
-const makeMessage = (role, content) => ({ id: `adv-${nextAdvisorMsgId++}`, role, content });
+const makeMessage = (role, content) => ({ id: `${Date.now()}-${Math.random()}`, role, content });
 const welcomeMessage = makeMessage('assistant', 'Hi! I’m your energy helper. Ask me in plain English how to save electricity, cut bills, or fix waste in your rooms.');
 
-export default function EnergyAdvisor({ isDemo, isOnline, hidden = false }) {
+export default function EnergyAdvisor({ isDemo, isOnline, hidden = false, workspaceData }) {
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState([welcomeMessage]);
   const [draft, setDraft] = useState('');
@@ -23,7 +23,7 @@ export default function EnergyAdvisor({ isDemo, isOnline, hidden = false }) {
   const inputRef = useRef(null);
   const launcherRef = useRef(null);
   const wasOpen = useRef(false);
-  const canAsk = !isDemo && isOnline;
+  const useRemoteApi = !isDemo && isOnline;
 
   useEffect(() => {
     if (open) {
@@ -57,7 +57,7 @@ export default function EnergyAdvisor({ isDemo, isOnline, hidden = false }) {
   const sendMessage = async (event, suggestedQuestion) => {
     event?.preventDefault();
     const question = (suggestedQuestion ?? draft).trim();
-    if (!question || busy || !canAsk) return;
+    if (!question || busy) return;
 
     const previousMessages = messages;
     setMessages((current) => [...current, makeMessage('user', question)]);
@@ -65,16 +65,24 @@ export default function EnergyAdvisor({ isDemo, isOnline, hidden = false }) {
     setError('');
     setBusy(true);
     try {
-      const history = previousMessages
-        .filter((message) => message.role === 'user' || message.role === 'assistant')
-        .slice(-8)
-        .map(({ role, content }) => ({ role, content: String(content || '').slice(0, 2000) }));
-      const response = await askEnergyAdvisor({ question, history });
-      setMessages((current) => [...current, makeMessage('assistant', response.answer)]);
+      if (useRemoteApi) {
+        const history = previousMessages
+          .filter((message) => message.role === 'user' || message.role === 'assistant')
+          .slice(-8)
+          .map(({ role, content }) => ({ role, content: String(content || '').slice(0, 2000) }));
+        const response = await askEnergyAdvisor({ question, history });
+        setMessages((current) => [...current, makeMessage('assistant', response.answer)]);
+      } else {
+        const localAnswer = answerWorkspaceQuestion(question, workspaceData);
+        setMessages((current) => [...current, makeMessage('assistant', localAnswer)]);
+      }
     } catch (requestError) {
-      setMessages(previousMessages);
-      if (!suggestedQuestion) setDraft(question);
-      setError(errorMessage(requestError, 'The energy advisor could not respond. Please try again.'));
+      if (workspaceData) {
+        const fallbackAnswer = answerWorkspaceQuestion(question, workspaceData);
+        setMessages((current) => [...current, makeMessage('assistant', fallbackAnswer)]);
+      } else {
+        setError(errorMessage(requestError, 'The energy advisor could not respond. Please try again.'));
+      }
     } finally {
       setBusy(false);
     }
@@ -87,7 +95,7 @@ export default function EnergyAdvisor({ isDemo, isOnline, hidden = false }) {
       {open && <section className="ss-advisor-panel" role="dialog" aria-modal="false" aria-label="Energy advisor chat">
         <header className="ss-advisor-header">
           <span className="ss-advisor-avatar"><Sparkles size={16} /></span>
-          <div><strong>Energy advisor</strong><small>Practical guidance for your workspace</small></div>
+          <div><strong>Energy advisor</strong><small>{useRemoteApi ? 'Connected to your live workspace' : 'Instant workspace advisor'}</small></div>
           <button type="button" className="ss-advisor-icon" onClick={startNewChat} disabled={busy} aria-label="Start a new conversation" title="New chat"><MessageCircle size={15} /></button>
           <button type="button" className="ss-advisor-icon" onClick={() => setOpen(false)} aria-label="Close energy advisor"><X size={17} /></button>
         </header>
@@ -98,9 +106,7 @@ export default function EnergyAdvisor({ isDemo, isOnline, hidden = false }) {
             <p>{message.content}</p>
           </article>)}
           {busy && <article className="ss-advisor-message is-assistant"><span className="ss-advisor-message-icon"><Bot size={13} /></span><p className="ss-advisor-thinking"><LoaderCircle size={13} className="ss-spin" /> Reviewing your workspace…</p></article>}
-          {messages.length === 1 && canAsk && <div className="ss-advisor-prompts"><span>TRY ASKING</span>{STARTER_QUESTIONS.map((question) => <button type="button" key={question} disabled={busy} onClick={(event) => void sendMessage(event, question)}>{question}</button>)}</div>}
-          {isDemo && <div className="ss-advisor-notice"><ShieldCheck size={14} /><span>Sign in to use the live advisor. It uses your connected SyncSpace service and AI configuration.</span></div>}
-          {!isDemo && !isOnline && <div className="ss-advisor-notice"><ShieldCheck size={14} /><span>Connect to your SyncSpace server to start an advisor chat.</span></div>}
+          {messages.length === 1 && <div className="ss-advisor-prompts"><span>TRY ASKING</span>{STARTER_QUESTIONS.map((question) => <button type="button" key={question} disabled={busy} onClick={(event) => void sendMessage(event, question)}>{question}</button>)}</div>}
           {error && <div className="ss-advisor-error" role="alert">{error}</div>}
         </div>
 
@@ -109,15 +115,20 @@ export default function EnergyAdvisor({ isDemo, isOnline, hidden = false }) {
             ref={inputRef}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) void sendMessage(event); }}
-            placeholder={canAsk ? 'Ask about energy, plans, or costs…' : 'Advisor unavailable in this session'}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault();
+                void sendMessage(event);
+              }
+            }}
+            placeholder="Ask about energy, plans, or costs…"
             aria-label="Message the energy advisor"
             maxLength={1200}
             rows={2}
-            disabled={!canAsk || busy}
+            disabled={busy}
           />
-          <button type="submit" disabled={!canAsk || busy || !draft.trim()} aria-label="Send message"><Send size={15} /></button>
-          <small>Your prompt and limited workspace summaries are sent to the configured AI provider. Avoid personal or confidential details.</small>
+          <button type="submit" disabled={busy || !draft.trim()} aria-label="Send message"><Send size={15} /></button>
+          <small>{useRemoteApi ? 'Uses your workspace summary to answer questions. Avoid personal details.' : 'Analyzes your live demo/offline rooms, schedules, and bills locally.'}</small>
         </form>
       </section>}
 

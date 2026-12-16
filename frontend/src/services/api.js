@@ -94,8 +94,9 @@ export const uploadSiteSchematic = async (id, file) => {
   formData.append('file', file);
   return (await API.post(`/sites/${id}/schematic/`, formData)).data;
 };
-export const fetchSiteSchematic = async (id) => (await API.get(`/sites/${id}/schematic/`, { responseType: 'blob' })).data;
+export const fetchSiteSchematic = async (id) => (await API.get(`/sites/${id}/schematic/`, { responseType: 'blob', params: { _t: Date.now() } })).data;
 export const clearSiteSchematic = async (id) => (await API.delete(`/sites/${id}/schematic/`)).data;
+export const deleteBlock = async (siteId, block) => (await API.delete(`/sites/${siteId}/blocks/`, { params: { block } })).data;
 export const moveRoomToSite = async (roomId, siteId) => (await API.patch(`/rooms/${roomId}/site/`, { site_id: siteId })).data;
 export const fetchRoomAnalysis = async (roomId, organization = {}) => (await API.get(`/rooms/${roomId}/waste-analysis/`, { params: {
   tariff_rate: organization.tariffRate,

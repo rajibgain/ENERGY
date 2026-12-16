@@ -122,18 +122,138 @@ def _extract_response_text(payload: dict) -> str:
     return "\n".join(parts).strip()
 
 
+def _local_advisor_answer(question: str, workspace: dict, db: Session, context: AuthContext) -> str:
+    org = workspace["organization"]
+    portfolio = workspace["portfolio"]
+    bills = workspace["bills"]
+    zones = portfolio["highest_estimated_idle_energy_zones"]
+    q = question.lower()
+    tariff = float(org.get("tariff_rate_inr_per_kwh") or 0)
+    op_hours = float(org.get("operating_hours_per_day") or 0)
+
+    total_idle_kwh = round(sum(float(z["estimated_idle_energy_kwh_per_day"]) for z in zones), 2)
+    total_idle_inr = round(sum(float(z["estimated_idle_cost_inr_per_day"]) for z in zones), 2)
+    monthly_idle_inr = round(total_idle_inr * 30, 0)
+
+    open_tasks = (
+        db.query(models.AuditTask)
+        .filter(
+            models.AuditTask.organization_id == context.organization.id,
+            models.AuditTask.status != "completed",
+        )
+        .order_by(models.AuditTask.created_at.desc())
+        .limit(5)
+        .all()
+    )
+    open_alerts = (
+        db.query(models.AnomalyAlert)
+        .filter(
+            models.AnomalyAlert.organization_id == context.organization.id,
+            models.AnomalyAlert.status == "open",
+        )
+        .order_by(models.AnomalyAlert.created_at.desc())
+        .limit(5)
+        .all()
+    )
+
+    if not zones:
+        lines = [
+            f"{org['name']} currently has {portfolio['location_count']} location(s) and 0 rooms with equipment/schedules.",
+            "",
+            "Next steps to unlock energy estimates:",
+            "1. Add your building location in Section 02 (Buildings & Map).",
+            "2. Add your rooms and equipment in Section 08 (Rooms & Efficiency).",
+            "3. Upload a room timetable CSV in Section 09 so SyncSpace can estimate idle hours and daily savings.",
+        ]
+        if bills["due_record_count"]:
+            lines.append(
+                f"4. Review {bills['due_record_count']} due electricity bill(s) totaling ₹{bills['due_amount_inr']:,.0f} in Section 10."
+            )
+        return "\n".join(lines)
+
+    top_lines = [
+        f"- {z['zone']} ({z['building']}): ~{z['estimated_idle_energy_kwh_per_day']:.1f} kWh/day idle estimate (₹{z['estimated_idle_cost_inr_per_day']:,.0f}/day, {z['scheduled_hours_per_day']:.1f}h scheduled vs {op_hours:.0f}h baseline, {z['connected_load_kw']:.2f} kW connected)"
+        for z in zones[:3]
+    ]
+
+    if any(k in q for k in ("bill", "cost", "rupee", "tariff", "pay", "money", "due")):
+        lines = [
+            f"Based on your planning estimates at ₹{tariff:.2f}/kWh, idle/unscheduled hours across {portfolio['zone_count']} room(s) represent ~₹{total_idle_inr:,.0f}/day (~₹{monthly_idle_inr:,.0f}/month) in avoidable cost (these are planning estimates, not meter readings).",
+            "",
+            "Current bill & cost priorities:",
+            f"- Open electricity bills: {bills['due_record_count']} due bill(s) totaling ₹{bills['due_amount_inr']:,.0f} across {bills['record_count']} recorded statement(s).",
+            *top_lines[:2],
+            "- Check Time-of-Day tariff windows in Section 05 (Smart Meters & Alerts) and shift heavy HVAC/lab loads out of peak tariff windows.",
+        ]
+        return "\n".join(lines)
+
+    if any(k in q for k in ("30-day", "30 day", "plan", "roadmap", "month", "action")):
+        top = zones[0]
+        lines = [
+            f"Here is a focused 30-day saving plan for {org['name']} (based on planning estimates, not meter readings — total estimated idle gap is {total_idle_kwh:.1f} kWh/day or ~₹{monthly_idle_inr:,.0f}/month):",
+            "",
+            f"Week 1 (Quick wins): Audit standby & after-hours shutdown in {top['zone']} (~₹{top['estimated_idle_cost_inr_per_day']:,.0f}/day estimated gap).",
+            f"Week 2 (Schedules): Update room timetables in Section 09 and trim unnecessary {op_hours:.0f}h baseline runtime on low-occupancy slots.",
+            "Week 3 (Meter check): Upload interval meter CSVs in Section 04 (Estimated vs Actual) to verify modeled vs measured demand.",
+            "Week 4 (Lock in savings): Log before/after meter readings in Section 06 (Saving Tasks) to verify actual kWh and ₹ reductions.",
+        ]
+        if open_tasks:
+            lines.append(f"Active task to advance first: {open_tasks[0].title} ({open_tasks[0].status}).")
+        return "\n".join(lines)
+
+    if any(k in q for k in ("solar", "rooftop", "ecbc", "bee", "benchmark", "efficiency")):
+        lines = [
+            f"For {org['name']} ({org['state']}), your rooms currently model {total_idle_kwh:.1f} kWh/day of idle gap at ₹{tariff:.2f}/kWh.",
+            "",
+            "Efficiency & solar steps:",
+            "1. Open Section 08 (Rooms & Efficiency) and click 'Check Efficiency' on any room to compare its EPI (kWh/m²/yr) against India ECBC/BEE benchmarks.",
+            "2. Use Section 07 (Savings Calculator) to test AC setpoint (+1–2 °C) and LED/lighting upgrades against your real room loads.",
+            "3. Check the Kolkata/Rooftop Solar estimator in Section 07 for kWp sizing before requesting an installer quote.",
+        ]
+        return "\n".join(lines)
+
+    if any(k in q for k in ("alert", "meter", "anomaly", "sensor", "smart", "forecast")):
+        lines = [
+            f"Smart meter & alert summary for {org['name']}:",
+            f"- Open anomaly alerts: {len(open_alerts)} active alert(s)" + (f" (latest: {open_alerts[0].anomaly_type} — {open_alerts[0].description})" if open_alerts else "."),
+            "- Highest estimated idle-load rooms to watch:",
+            *top_lines[:2],
+            "- Open Section 05 (Smart Meters & Alerts) to run a forecast, resolve open alerts, or export an audit PDF/CSV.",
+        ]
+        return "\n".join(lines)
+
+    lines = [
+        f"Across {portfolio['zone_count']} room(s) in {org['name']}, SyncSpace's planning estimates show ~{total_idle_kwh:.1f} kWh/day (~₹{total_idle_inr:,.0f}/day) in idle/unscheduled electricity use (planning estimates, not meter readings).",
+        "",
+        "Top rooms to check first:",
+        *top_lines,
+        "",
+        "Prioritized actions:",
+        f"1. Turn off HVAC/lighting outside scheduled hours in {zones[0]['zone']} and verify standby power settings.",
+        "2. Upload recent meter CSVs in Section 04 (Estimated vs Actual) to compare estimated vs actual usage.",
+    ]
+    if bills["due_record_count"]:
+        lines.append(f"3. Clear or reconcile {bills['due_record_count']} due bill(s) totaling ₹{bills['due_amount_inr']:,.0f} in Section 10.")
+    elif open_tasks:
+        lines.append(f"3. Complete and verify meter savings for '{open_tasks[0].title}' in Section 06.")
+    return "\n".join(lines)
+
+
 @router.post("/chat")
 def chat(
     payload: schemas.AdvisorChatRequest,
     context: AuthContext = Depends(require_roles("owner", "admin", "manager", "staff")),
     db: Session = Depends(get_db),
 ):
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
-    if not api_key:
-        raise HTTPException(status_code=503, detail="The AI advisor is not configured yet. Set OPENAI_API_KEY on the API server.")
-
     _limit_requests(context.user.id)
     workspace = _workspace_context(db, context)
+
+    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    if not api_key:
+        return {
+            "answer": _local_advisor_answer(payload.question.strip(), workspace, db, context),
+            "model": "syncspace-local",
+        }
     input_messages = [
         {"role": message.role, "content": message.content.strip()}
         for message in payload.history[-10:]

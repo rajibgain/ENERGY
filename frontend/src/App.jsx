@@ -5,7 +5,7 @@ import {
   addAppliance as addApplianceRequest, addSchedule as addScheduleRequest,
   checkBackendHealth, clearSiteSchematic as clearSiteSchematicRequest,
   createRoom as createRoomRequest, createSite as createSiteRequest,
-  deleteAppliance as deleteApplianceRequest, deleteRoom as deleteRoomRequest,
+  deleteAppliance as deleteApplianceRequest, deleteBlock as deleteBlockRequest, deleteRoom as deleteRoomRequest,
   deleteSchedule as deleteScheduleRequest, fetchBillRecords, fetchCampusDashboard,
   fetchRooms, fetchSession, fetchSites, moveRoomToSite as moveRoomToSiteRequest,
   signOut, updateOrganization as saveOrganization, updateRoom as updateRoomRequest,
@@ -248,6 +248,20 @@ export default function App() {
     const nextRooms = rooms.filter((room) => room.id !== roomId);
     setRooms(nextRooms);
     if (isDemo) setDashboard(calculateDemoDashboard(nextRooms, session.organization));
+    else await loadData();
+  };
+
+  const handleDeleteBlock = async (siteId, blockName) => {
+    if (!isDemo) await deleteBlockRequest(siteId, blockName);
+    const target = String(blockName || '').trim().toLowerCase();
+    const nextRooms = rooms.filter((room) => {
+      if (Number(room.site_id) !== Number(siteId)) return true;
+      const roomBlock = (String(room.block || '').split('·')[0].trim() || 'Unassigned block').toLowerCase();
+      return roomBlock !== target;
+    });
+    setRooms(nextRooms);
+    if (isDemo) setDashboard(calculateDemoDashboard(nextRooms, session.organization));
+    else await loadData();
   };
 
   const handleAddAppliance = async (roomId, payload) => {
@@ -313,10 +327,45 @@ export default function App() {
       });
       const updated = { ...sites.find((site) => site.id === siteId), has_schematic: true, schematic_filename: file.name, schematic_data_url: schematicDataUrl };
       setSites((current) => current.map((site) => site.id === siteId ? updated : site));
+      setRooms((current) => {
+        const hasRoomsOnSite = current.some((room) => Number(room.site_id) === Number(siteId));
+        if (hasRoomsOnSite) return current;
+        const baseId = Date.now();
+        return [
+          ...current,
+          {
+            id: baseId + 1,
+            site_id: Number(siteId),
+            name: 'Room 1 (Floor Plan)',
+            block: 'North Wing',
+            zone_type: 'office',
+            area_sqm: 50,
+            appliances: [
+              { id: baseId + 11, name: 'LED Tube', power_watts: 40, load_factor: 1, standby_watts: 0 },
+              { id: baseId + 12, name: 'Standard Ceiling Fan', power_watts: 75, load_factor: 0.85, standby_watts: 0 },
+            ],
+            schedules: [],
+          },
+          {
+            id: baseId + 2,
+            site_id: Number(siteId),
+            name: 'Room 2 (Floor Plan)',
+            block: 'South Wing',
+            zone_type: 'classroom',
+            area_sqm: 75,
+            appliances: [
+              { id: baseId + 21, name: '1.5-ton Split AC', power_watts: 1500, load_factor: 0.6, standby_watts: 5 },
+              { id: baseId + 22, name: 'LED Tube', power_watts: 80, load_factor: 1, standby_watts: 0 },
+            ],
+            schedules: [],
+          },
+        ];
+      });
       return updated;
     }
     const updated = await uploadSiteSchematicRequest(siteId, file);
     setSites((current) => current.map((site) => site.id === siteId ? updated : site));
+    await loadData();
     return updated;
   };
 
@@ -402,6 +451,7 @@ export default function App() {
         onCreateRoom={handleCreateRoom}
         onUpdateRoom={handleUpdateRoom}
         onDeleteRoom={handleDeleteRoom}
+        onDeleteBlock={handleDeleteBlock}
         onAddAppliance={handleAddAppliance}
         onDeleteAppliance={handleDeleteAppliance}
         onAddSchedule={handleAddSchedule}

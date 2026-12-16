@@ -3,7 +3,7 @@ import {
   Activity, ArrowDownRight, ArrowRight, ArrowUpRight, Award, BookOpen, Building2, Check,
   CheckCircle2, ChevronDown, ChevronRight, CircleDollarSign, CircleHelp,
   Clock3, Cpu, CreditCard, Download, ExternalLink, FileDown, FileText, Gauge, Leaf,
-  MapPin, Mail, MoreHorizontal, Plus, RefreshCw, Search, ShieldCheck, Sliders, Sun,
+  MapPin, Mail, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Search, ShieldCheck, Sliders, Sun,
   Trash2, UploadCloud, X, Zap, Users, LogOut, Copy, UserPlus,
 } from 'lucide-react';
 import { archiveBillRecord, createBillRecord, createInvitation, dispatchAlerts, errorMessage, fetchInvitations, fetchMembers, fetchRoomAnalysis, recordBillPayment, revokeInvitation, suspendMember, updateMember, uploadScheduleCSV } from '../services/api';
@@ -44,7 +44,7 @@ const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Satur
 const ORGANIZATION_TYPES = ['Company', 'Office', 'Education', 'Healthcare', 'Manufacturing', 'Retail', 'Hospitality', 'Logistics', 'Property portfolio', 'Public sector', 'Nonprofit', 'Other'];
 let demoBillSequence = 0;
 let applianceRowSeq = 1;
-const makeApplianceRow = () => ({ _key: `app-${applianceRowSeq++}`, name: '', power_watts: '', load_factor: '1', standby_watts: '0' });
+const makeApplianceRow = () => ({ _key: `app-${applianceRowSeq++}`, name: '', quantity: '1', power_watts: '', load_factor: '1', standby_watts: '0' });
 const localIsoDate = () => {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -157,7 +157,7 @@ function Metric({ icon: Icon, label, value, unit, detail }) {
 
 export default function EnergyWorkspace({
   dashboard, rooms, billRecords, setBillRecords, sites,
-  onCreateRoom, onUpdateRoom, onDeleteRoom, onAddAppliance, onDeleteAppliance, onAddSchedule, onDeleteSchedule,
+  onCreateRoom, onUpdateRoom, onDeleteRoom, onDeleteBlock, onAddAppliance, onDeleteAppliance, onAddSchedule, onDeleteSchedule,
   onCreateSite, onUpdateSite, onUploadSchematic, onClearSchematic, onMoveRoom,
   isOnline, isDemo, demoResetKey = 0, isNewSignup = false, refreshing, lastUpdated, dataError, onRefresh,
   organization, onOrganizationChange, user, role, onLogout,
@@ -170,6 +170,7 @@ export default function EnergyWorkspace({
   const mobilePrimaryNav = MOBILE_PRIMARY_NAV.filter((item) => visibleNav.some((navItem) => navItem.id === item.id));
   const mobileMoreNav = visibleNav.filter((item) => !MOBILE_PRIMARY_NAV.some((primaryItem) => primaryItem.id === item.id));
   const [activeSection, setActiveSection] = useState('overview');
+  const [sidebarExpanded, setSidebarExpanded] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const mobileMoreOpenRef = useRef(false);
   const [profileMode, setProfileMode] = useState('today');
@@ -182,7 +183,7 @@ export default function EnergyWorkspace({
   const [confirmDeleteRoom, setConfirmDeleteRoom] = useState(false);
   const [editingRoomMeta, setEditingRoomMeta] = useState(false);
   const [roomMetaDraft, setRoomMetaDraft] = useState({ name: '', block: '', zone_type: 'office', area_sqm: '50' });
-  const [newAppliance, setNewAppliance] = useState({ name: '', power_watts: '', load_factor: '1', standby_watts: '0' });
+  const [newAppliance, setNewAppliance] = useState({ name: '', quantity: '1', power_watts: '', load_factor: '1', standby_watts: '0' });
   const [newSchedule, setNewSchedule] = useState({ day_of_week: 'Monday', start_time: '09:00', end_time: '17:00' });
   const [alertsBusy, setAlertsBusy] = useState(false);
   const [benchmarkingRoom, setBenchmarkingRoom] = useState(null);
@@ -190,6 +191,8 @@ export default function EnergyWorkspace({
   const [analyzing, setAnalyzing] = useState(false);
   const [importRoomId, setImportRoomId] = useState('');
   const [file, setFile] = useState(null);
+  const [timetableMode, setTimetableMode] = useState('file');
+  const [pastedTimetable, setPastedTimetable] = useState('');
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [toast, setToast] = useState('');
@@ -331,6 +334,7 @@ export default function EnergyWorkspace({
 
   const goToSection = (id) => {
     setMobileMoreOpen(false);
+    setSidebarExpanded(false);
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     setActiveSection(id);
   };
@@ -344,16 +348,20 @@ export default function EnergyWorkspace({
     setOrganizationModal(true);
   };
 
-  const openZoneModal = () => {
+  const openZoneModal = (preferredSiteId = null) => {
     if (!sites.length) {
       setToast({ text: 'Add a building first, then connect rooms to it.', isError: true });
       goToSection('locations');
       return;
     }
+    const targetSiteId = (typeof preferredSiteId === 'number' || typeof preferredSiteId === 'string')
+      && sites.some((site) => String(site.id) === String(preferredSiteId))
+      ? String(preferredSiteId)
+      : String(sites[0].id);
     setZoneDraft({
       name: '',
       block: '',
-      site_id: String(sites[0].id),
+      site_id: targetSiteId,
       zone_type: 'office',
       area_sqm: '50',
       appliances: [makeApplianceRow()],
@@ -395,8 +403,19 @@ export default function EnergyWorkspace({
   const saveZone = async (event) => {
     event.preventDefault();
     setZoneError('');
-    if (!zoneDraft.name.trim() || !zoneDraft.block.trim() || !zoneDraft.site_id || zoneDraft.appliances.some((appliance) => !appliance.name.trim() || !(Number(appliance.power_watts) > 0) || Number(appliance.load_factor) < 0.05 || Number(appliance.load_factor) > 1 || Number(appliance.standby_watts) < 0 || Number(appliance.standby_watts) > Number(appliance.power_watts) * Number(appliance.load_factor))) {
-      setZoneError('Add valid equipment data. Load factor must be 0.05–1, and standby watts cannot exceed estimated active load.');
+    if (
+      !zoneDraft.name.trim()
+      || !zoneDraft.block.trim()
+      || !zoneDraft.site_id
+      || zoneDraft.appliances.some((appliance) => {
+        const qty = Number(appliance.quantity || 1);
+        const power = Number(appliance.power_watts);
+        const lf = Number(appliance.load_factor);
+        const standby = Number(appliance.standby_watts);
+        return !appliance.name.trim() || !Number.isFinite(qty) || qty < 1 || qty > 500 || !(power > 0) || lf < 0.05 || lf > 1 || standby < 0 || standby > power * lf;
+      })
+    ) {
+      setZoneError('Add valid equipment data (Qty >= 1, Power > 0, Avg. Usage 0.05–1, and Idle Power <= active power).');
       return;
     }
     setZoneBusy(true);
@@ -407,18 +426,22 @@ export default function EnergyWorkspace({
         site_id: Number(zoneDraft.site_id),
         zone_type: zoneDraft.zone_type || 'office',
         area_sqm: zoneDraft.area_sqm ? Number(zoneDraft.area_sqm) : 50,
-        appliances: zoneDraft.appliances.map((appliance) => ({
-          name: appliance.name.trim(),
-          power_watts: Number(appliance.power_watts),
-          load_factor: Number(appliance.load_factor),
-          standby_watts: Number(appliance.standby_watts),
-        })),
+        appliances: zoneDraft.appliances.map((appliance) => {
+          const qty = Math.max(1, Math.round(Number(appliance.quantity || 1)));
+          const baseName = appliance.name.trim();
+          return {
+            name: qty > 1 ? `${qty}× ${baseName}` : baseName,
+            power_watts: Number(appliance.power_watts) * qty,
+            load_factor: Number(appliance.load_factor),
+            standby_watts: Number(appliance.standby_watts) * qty,
+          };
+        }),
       });
       if (!isDemo) await onRefresh();
       setZoneModal(false);
-      setToast('Zone added. Import its timetable to calculate an energy estimate.');
+      setToast({ text: 'Room added. Import its timetable to calculate energy estimates.', isError: false });
     } catch (error) {
-      setZoneError(errorMessage(error, 'Could not create this zone. Please try again.'));
+      setZoneError(errorMessage(error, 'Could not create this room. Please try again.'));
     } finally {
       setZoneBusy(false);
     }
@@ -478,47 +501,45 @@ export default function EnergyWorkspace({
 
   const acceptFile = async (nextFile) => {
     if (!nextFile) return;
-    if (!nextFile.name.toLowerCase().endsWith('.csv')) {
+    if (!/\.(csv|tsv|txt|json|ics|xlsx)$/i.test(nextFile.name)) {
       setFile(null);
-      setToast({ text: 'Choose a .csv file to continue.', isError: true });
+      setToast({ text: 'Supported timetable formats: CSV, TSV, TXT, JSON, ICS, or XLSX.', isError: true });
       return;
     }
     if (nextFile.size > 10 * 1024 * 1024) {
       setFile(null);
-      setToast({ text: 'This file is larger than 10 MB. Choose a smaller CSV.', isError: true });
+      setToast({ text: 'This file is larger than 10 MB. Choose a smaller timetable file.', isError: true });
       return;
     }
-    try {
-      const firstLine = (await nextFile.slice(0, 4096).text()).replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0].toLowerCase();
-      const columns = firstLine.split(',').map((column) => column.trim().replaceAll('"', ''));
-      if (!['day_of_week', 'start_time', 'end_time'].every((column) => columns.includes(column))) {
-        setFile(null);
-        setToast({ text: 'CSV needs day_of_week, start_time and end_time columns.', isError: true });
-        return;
-      }
-      setFile(nextFile);
-    } catch {
-      setFile(null);
-      setToast({ text: 'This CSV could not be read. Try saving it as UTF-8.', isError: true });
-    }
+    setFile(nextFile);
   };
 
   const submitSchedule = async (event) => {
     event.preventDefault();
-    if (isDemo) return setToast({ text: 'Schedule CSV uploads require a signed-in account. Add individual slots inside any room instead.', isError: true });
-    if (!isOnline) return setToast({ text: 'Connect the SyncSpace server before uploading a schedule.', isError: true });
-    if (!importRoomId) return setToast({ text: 'Choose a room for this schedule.', isError: true });
-    if (!file) return setToast({ text: 'Choose a CSV file to upload.', isError: true });
+    if (isDemo) return setToast({ text: 'Timetable uploads require a signed-in account. Add individual slots inside any room instead.', isError: true });
+    if (!isOnline) return setToast({ text: 'Connect the SyncSpace server before uploading a timetable.', isError: true });
+    if (!importRoomId) return setToast({ text: 'Choose a room for this timetable.', isError: true });
+
+    let uploadTarget = file;
+    if (timetableMode === 'paste') {
+      const text = pastedTimetable.trim();
+      if (!text) return setToast({ text: 'Paste timetable text before uploading.', isError: true });
+      uploadTarget = new File([text], 'pasted-timetable.txt', { type: 'text/plain' });
+    } else if (!uploadTarget) {
+      return setToast({ text: 'Choose a timetable file to upload.', isError: true });
+    }
+
     setUploading(true);
     try {
-      const response = await uploadScheduleCSV(importRoomId, file);
-      setToast({ text: response.message || 'Schedule added to the selected room.', isError: false });
+      const response = await uploadScheduleCSV(importRoomId, uploadTarget);
+      setToast({ text: response.message || 'Timetable added to the selected room.', isError: false });
       setFile(null);
+      setPastedTimetable('');
       setImportRoomId('');
       if (fileRef.current) fileRef.current.value = '';
       await onRefresh();
     } catch (error) {
-      setToast({ text: errorMessage(error, 'Upload failed. Check the file format and try again.'), isError: true });
+      setToast({ text: errorMessage(error, 'Upload failed. Check the timetable format and try again.'), isError: true });
     } finally {
       setUploading(false);
     }
@@ -535,7 +556,7 @@ export default function EnergyWorkspace({
       zone_type: room.zone_type || 'office',
       area_sqm: String(room.area_sqm || 50),
     });
-    setNewAppliance({ name: '', power_watts: '', load_factor: '1', standby_watts: '0' });
+    setNewAppliance({ name: '', quantity: '1', power_watts: '', load_factor: '1', standby_watts: '0' });
     setNewSchedule({ day_of_week: 'Monday', start_time: '09:00', end_time: '17:00' });
   };
 
@@ -595,22 +616,24 @@ export default function EnergyWorkspace({
   const handleDrawerAddAppliance = async (event) => {
     event.preventDefault();
     if (!selectedRoom || !onAddAppliance) return;
+    const qty = Math.max(1, Math.round(Number(newAppliance.quantity || 1)));
     const power = Number(newAppliance.power_watts);
     const lf = Number(newAppliance.load_factor);
     const standby = Number(newAppliance.standby_watts);
-    if (!newAppliance.name.trim() || !(power > 0) || lf < 0.05 || lf > 1 || standby < 0 || standby > power * lf) {
-      setToast({ text: 'Enter valid equipment power, load factor (0.05–1), and standby watts.', isError: true });
+    if (!newAppliance.name.trim() || !Number.isFinite(qty) || qty < 1 || qty > 500 || !(power > 0) || lf < 0.05 || lf > 1 || standby < 0 || standby > power * lf) {
+      setToast({ text: 'Enter valid equipment quantity, power, load factor (0.05–1), and standby watts.', isError: true });
       return;
     }
     setDrawerBusy(true);
     try {
+      const baseName = newAppliance.name.trim();
       await onAddAppliance(selectedRoom.id, {
-        name: newAppliance.name.trim(),
-        power_watts: power,
+        name: qty > 1 ? `${qty}× ${baseName}` : baseName,
+        power_watts: power * qty,
         load_factor: lf,
-        standby_watts: standby,
+        standby_watts: standby * qty,
       });
-      setNewAppliance({ name: '', power_watts: '', load_factor: '1', standby_watts: '0' });
+      setNewAppliance({ name: '', quantity: '1', power_watts: '', load_factor: '1', standby_watts: '0' });
       setRoomAnalysis(null);
       if (!isDemo) await onRefresh();
       setToast({ text: 'Appliance added to room.', isError: false });
@@ -936,11 +959,23 @@ export default function EnergyWorkspace({
 
   return (
     <div className="ss-app">
-      <aside className="ss-sidebar">
-        <button className="ss-brand" onClick={() => goToSection('overview')} aria-label="SyncSpace home">
-          <span className="ss-brand-mark"><Zap size={17} fill="currentColor" /></span>
-          <span><strong>syncspace</strong><small>Energy intelligence</small></span>
-        </button>
+      {sidebarExpanded && <div className="ss-sidebar-backdrop" aria-hidden="true" onClick={() => setSidebarExpanded(false)} />}
+      <aside className={'ss-sidebar' + (sidebarExpanded ? ' is-expanded' : '')}>
+        <div className="ss-sidebar-head">
+          <button className="ss-brand" onClick={() => goToSection('overview')} aria-label="SyncSpace home">
+            <span className="ss-brand-mark"><Zap size={17} fill="currentColor" /></span>
+            <span className="ss-brand-copy"><strong>syncspace</strong><small>Energy intelligence</small></span>
+          </button>
+          <button
+            type="button"
+            className="ss-sidebar-toggle"
+            onClick={() => setSidebarExpanded((open) => !open)}
+            aria-label={sidebarExpanded ? 'Collapse navigation sidebar' : 'Expand navigation sidebar'}
+            title={sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'}
+          >
+            {sidebarExpanded ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
+          </button>
+        </div>
         <div className="ss-side-label">WORKSPACE</div>
         <nav className="ss-navigation" aria-label="Main navigation">
           {visibleNav.map((item) => {
@@ -954,8 +989,10 @@ export default function EnergyWorkspace({
                 aria-current={activeSection === item.id ? 'page' : undefined}
                 aria-label={item.label}
                 title={item.label}
+                data-label={item.label}
               >
-                <span className="ss-nav-icon"><NavIcon size={15} strokeWidth={1.8} aria-hidden="true" /></span>
+                <span className="ss-nav-icon"><NavIcon size={16} strokeWidth={1.8} aria-hidden="true" /></span>
+                <span className="ss-nav-number">{item.number}</span>
                 <span className="ss-nav-label">{item.label}</span>
                 <ChevronRight size={14} className="ss-nav-chevron" aria-hidden="true" />
               </button>
@@ -1093,6 +1130,9 @@ export default function EnergyWorkspace({
             onClearSchematic={onClearSchematic}
             onMoveRoom={onMoveRoom}
             onSelectRoom={openRoomDrawer}
+            onAddRoom={(siteId) => openZoneModal(siteId)}
+            onDeleteRoom={onDeleteRoom}
+            onDeleteBlock={onDeleteBlock}
           />
 
           <div className="ss-section-caption"><span>READ THE PATTERN</span><span>DAILY PLAN</span></div>
@@ -1193,20 +1233,35 @@ export default function EnergyWorkspace({
           </section>
 
           {canManageFacilities && <section id="imports" data-section className="ss-import-section">
-            <div className="ss-section-caption"><span>ROOM TIMETABLES</span><span>CSV IMPORT</span></div>
+            <div className="ss-section-caption"><span>ROOM TIMETABLES</span><span>ANY FORMAT</span></div>
             <div className="ss-import-grid">
-              <div className="ss-import-intro"><div className="ss-kicker"><span className="ss-kicker-dot" /> UPLOAD SCHEDULES</div><h2>Upload room<br /><em>timetables.</em></h2><p>Upload a simple spreadsheet (.csv) showing when a room is actually used. We use this to spot power left on during empty hours.</p><button type="button" className="ss-template-link" onClick={downloadTemplate}><FileDown size={15} /> Download sample CSV <ArrowRight size={13} /></button><div className="ss-import-foot"><span><ShieldCheck size={13} /> Spreadsheets are processed securely in your workspace.</span></div></div>
+              <div className="ss-import-intro"><div className="ss-kicker"><span className="ss-kicker-dot" /> UPLOAD SCHEDULES</div><h2>Upload room<br /><em>timetables.</em></h2><p>Upload any timetable file (.csv, .xlsx, .json, .ics, .tsv, .txt) or paste your schedule directly. SyncSpace extracts days and hours automatically.</p><button type="button" className="ss-template-link" onClick={downloadTemplate}><FileDown size={15} /> Download sample CSV <ArrowRight size={13} /></button><div className="ss-import-foot"><span><ShieldCheck size={13} /> Supports 12h/24h times, day ranges (Mon-Fri), and spreadsheet formats.</span></div></div>
               <form className="ss-card ss-upload-card" onSubmit={submitSchedule}>
-                <div className="ss-upload-heading"><div><div className="ss-kicker"><span className="ss-kicker-dot" /> TIMETABLE UPLOAD</div><h3>Add a timetable</h3></div><span className="ss-upload-step">CSV · 2 STEPS</span></div>
+                <div className="ss-upload-heading"><div><div className="ss-kicker"><span className="ss-kicker-dot" /> TIMETABLE UPLOAD</div><h3>Add a timetable</h3></div><span className="ss-upload-step">ANY FORMAT · 2 STEPS</span></div>
                 <label className="ss-field-label" htmlFor="ss-zone-select">CHOOSE A ROOM</label>
                 <div className="ss-room-select"><select id="ss-zone-select" value={importRoomId} onChange={(event) => setImportRoomId(event.target.value)} disabled={rooms.length === 0}><option value="">Select a room</option>{rooms.map((room) => <option key={room.id} value={room.id}>{room.name} · {room.block}</option>)}</select><ChevronDown size={15} /></div>
-                <div className={'ss-dropzone' + (dragging ? ' is-dragging' : '') + (file ? ' has-file' : '')} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setDragging(false); }} onDrop={(event) => { event.preventDefault(); setDragging(false); acceptFile(event.dataTransfer.files[0]); }}>
-                  <input ref={fileRef} type="file" accept=".csv,text/csv" aria-label="Choose schedule CSV" onChange={(event) => acceptFile(event.target.files?.[0])} />
-                  <button type="button" className="ss-dropzone-action" onClick={() => fileRef.current?.click()}><span className="ss-drop-icon">{file ? <Check size={19} /> : <UploadCloud size={20} />}</span><strong>{file ? file.name : dragging ? 'Drop your file here' : 'Drop a CSV file here'}</strong><span>{file ? number(file.size / 1024, 0) + ' KB · Ready to upload' : 'or browse files · .csv up to 10 MB'}</span></button>
-                  {file && <button type="button" className="ss-remove-file" onClick={() => { setFile(null); if (fileRef.current) fileRef.current.value = ''; }} aria-label="Remove selected file"><X size={13} /></button>}
+                <div className="ss-map-method-tabs ss-timetable-mode-tabs" role="tablist" aria-label="Timetable input method">
+                  <button type="button" role="tab" aria-selected={timetableMode === 'file'} className={timetableMode === 'file' ? 'is-active' : ''} onClick={() => setTimetableMode('file')}>Upload file</button>
+                  <button type="button" role="tab" aria-selected={timetableMode === 'paste'} className={timetableMode === 'paste' ? 'is-active' : ''} onClick={() => setTimetableMode('paste')}>Paste schedule text</button>
                 </div>
-                {!isOnline && <p className="ss-upload-offline"><span /> Timetable CSV upload requires a signed-in account. Add individual timetable slots inside any room above.</p>}
-                <div className="ss-upload-actions"><span><span className="ss-required-mark">*</span> Columns needed: day_of_week, start_time, end_time</span><button className="ss-button ss-button-primary" type="submit" disabled={uploading || !isOnline || !rooms.length}>{uploading ? <><RefreshCw className="ss-spin" size={14} /> Uploading</> : <>Upload timetable <ArrowRight size={14} /></>}</button></div>
+                {timetableMode === 'file' ? (
+                  <div className={'ss-dropzone' + (dragging ? ' is-dragging' : '') + (file ? ' has-file' : '')} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setDragging(false); }} onDrop={(event) => { event.preventDefault(); setDragging(false); acceptFile(event.dataTransfer.files[0]); }}>
+                    <input ref={fileRef} type="file" accept=".csv,.tsv,.txt,.json,.ics,.xlsx,text/csv,text/plain,application/json,text/calendar,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-label="Choose schedule file" onChange={(event) => acceptFile(event.target.files?.[0])} />
+                    <button type="button" className="ss-dropzone-action" onClick={() => fileRef.current?.click()}><span className="ss-drop-icon">{file ? <Check size={19} /> : <UploadCloud size={20} />}</span><strong>{file ? file.name : dragging ? 'Drop your file here' : 'Drop any timetable file here'}</strong><span>{file ? number(file.size / 1024, 0) + ' KB · Ready to upload' : 'CSV, Excel (.xlsx), JSON, ICS, TSV, or TXT up to 10 MB'}</span></button>
+                    {file && <button type="button" className="ss-remove-file" onClick={() => { setFile(null); if (fileRef.current) fileRef.current.value = ''; }} aria-label="Remove selected file"><X size={13} /></button>}
+                  </div>
+                ) : (
+                  <textarea
+                    className="ss-timetable-paste"
+                    rows={5}
+                    value={pastedTimetable}
+                    onChange={(event) => setPastedTimetable(event.target.value)}
+                    placeholder={'Examples:\nMon-Fri 09:00 AM - 05:00 PM\nSaturday 10:00 - 14:00\nOr paste CSV / JSON lines'}
+                    aria-label="Paste timetable text"
+                  />
+                )}
+                {!isOnline && <p className="ss-upload-offline"><span /> Timetable upload requires a signed-in account. Add individual timetable slots inside any room above.</p>}
+                <div className="ss-upload-actions"><span><span className="ss-required-mark">*</span> Accepts CSV, XLSX, JSON, ICS, TSV, TXT, or pasted text</span><button className="ss-button ss-button-primary" type="submit" disabled={uploading || !isOnline || !rooms.length}>{uploading ? <><RefreshCw className="ss-spin" size={14} /> Uploading</> : <>Upload timetable <ArrowRight size={14} /></>}</button></div>
               </form>
             </div>
           </section>}
@@ -1302,7 +1357,7 @@ export default function EnergyWorkspace({
               <input type="number" min="1" max="100000" step="any" required value={zoneDraft.area_sqm} onChange={(event) => setZoneDraft({ ...zoneDraft, area_sqm: event.target.value })} placeholder="50" />
             </label>
             <div className="ss-zone-equipment ss-field-wide">
-              <div className="ss-zone-equipment-head"><span>APPLIANCES IN THIS ROOM</span><button type="button" disabled={zoneDraft.appliances.length >= 50} onClick={addEquipmentRow}><Plus size={12} /> Add appliance</button></div>
+              <div className="ss-zone-equipment-head"><span>APPLIANCES IN THIS ROOM ({zoneDraft.appliances.length})</span><button type="button" disabled={zoneDraft.appliances.length >= 50} onClick={addEquipmentRow}><Plus size={12} /> Add appliance</button></div>
               {zoneDraft.appliances.map((appliance, index) => <div className="ss-zone-equipment-row" key={appliance._key || index}>
                 {applianceTemplates && applianceTemplates.length > 0 && (
                   <label className="ss-form-field ss-field-wide ss-zone-preset-field">
@@ -1316,11 +1371,15 @@ export default function EnergyWorkspace({
                   </label>
                 )}
                 <label className="ss-form-field"><span>{index === 0 ? 'APPLIANCE NAME' : `APPLIANCE ${index + 1}`}</span><input required minLength="1" maxLength="120" value={appliance.name} onChange={(event) => updateEquipmentRow(index, 'name', event.target.value)} placeholder="e.g. Split AC" /></label>
-                <label className="ss-form-field"><span>POWER (WATTS)</span><input type="number" required min="0.01" max="10000000" step="any" value={appliance.power_watts} onChange={(event) => updateEquipmentRow(index, 'power_watts', event.target.value)} placeholder="1500" /></label>
-                <label className="ss-form-field"><span>AVG. USAGE (0.05–1)</span><input type="number" required min="0.05" max="1" step="0.05" value={appliance.load_factor} onChange={(event) => updateEquipmentRow(index, 'load_factor', event.target.value)} title="1.0 = runs at full power non-stop; 0.6 = cycles on and off like an AC" /></label>
-                <label className="ss-form-field"><span>IDLE POWER (W)</span><input type="number" required min="0" max="10000000" step="any" value={appliance.standby_watts} onChange={(event) => updateEquipmentRow(index, 'standby_watts', event.target.value)} title="Small power used when plugged in / sleeping (usually 0–20 W)" /></label>
+                <label className="ss-form-field"><span>QTY</span><input type="number" required min="1" max="500" step="1" value={appliance.quantity ?? '1'} onChange={(event) => updateEquipmentRow(index, 'quantity', event.target.value)} title="Number of identical units in this room" /></label>
+                <label className="ss-form-field"><span>POWER (W EACH)</span><input type="number" required min="0.01" max="10000000" step="any" value={appliance.power_watts} onChange={(event) => updateEquipmentRow(index, 'power_watts', event.target.value)} placeholder="1500" /></label>
+                <label className="ss-form-field"><span>AVG. USAGE</span><input type="number" required min="0.05" max="1" step="0.05" value={appliance.load_factor} onChange={(event) => updateEquipmentRow(index, 'load_factor', event.target.value)} title="1.0 = runs at full power non-stop; 0.6 = cycles on and off like an AC" /></label>
+                <label className="ss-form-field"><span>IDLE (W)</span><input type="number" required min="0" max="10000000" step="any" value={appliance.standby_watts} onChange={(event) => updateEquipmentRow(index, 'standby_watts', event.target.value)} title="Small power used when plugged in / sleeping (usually 0–20 W)" /></label>
                 {zoneDraft.appliances.length > 1 && <button type="button" className="ss-zone-equipment-remove" aria-label={`Remove appliance ${index + 1}`} onClick={() => removeEquipmentRow(index)}><X size={14} /></button>}
               </div>)}
+              {zoneDraft.appliances.length < 50 && (
+                <button type="button" className="ss-btn-subtle ss-add-more-appliance-btn" onClick={addEquipmentRow}><Plus size={13} /> Add another appliance to this room</button>
+              )}
             </div>
             {zoneError && <div className="ss-auth-error ss-field-wide" role="alert">{zoneError}</div>}
             <div className="ss-form-note ss-field-wide"><Activity size={14} /> <strong>Quick tip:</strong> &ldquo;Avg. Usage&rdquo; is 1.0 for lights/fans that stay steady, or ~0.6 for ACs that cycle on and off. Leave Idle Power at 0 if unsure.</div>
@@ -1504,9 +1563,34 @@ export default function EnergyWorkspace({
               </div>
             ))}
             {canManageFacilities && (
-              <form onSubmit={handleDrawerAddAppliance} className="ss-drawer-inline-form">
+              <form onSubmit={handleDrawerAddAppliance} className="ss-drawer-inline-form ss-drawer-appliance-form">
+                {applianceTemplates && applianceTemplates.length > 0 && (
+                  <select
+                    className="ss-drawer-preset-select"
+                    aria-label="Quick-pick appliance preset"
+                    value=""
+                    onChange={(e) => {
+                      const t = applianceTemplates.find((item) => String(item.id) === String(e.target.value));
+                      if (t) {
+                        setNewAppliance((cur) => ({
+                          ...cur,
+                          name: t.name,
+                          power_watts: String(t.power_watts),
+                          load_factor: String(t.load_factor),
+                          standby_watts: String(t.standby_watts),
+                        }));
+                      }
+                    }}
+                  >
+                    <option value="" disabled>Quick-pick preset (AC, Fan, LED, PC)...</option>
+                    {applianceTemplates.map((t) => (
+                      <option key={t.id} value={t.id}>{t.name} ({t.power_watts}W)</option>
+                    ))}
+                  </select>
+                )}
                 <input required placeholder="Appliance name" value={newAppliance.name} onChange={(e) => setNewAppliance({ ...newAppliance, name: e.target.value })} />
-                <input type="number" required min="1" step="any" placeholder="Watts" title="Power rating in Watts" value={newAppliance.power_watts} onChange={(e) => setNewAppliance({ ...newAppliance, power_watts: e.target.value })} />
+                <input type="number" required min="1" max="500" step="1" placeholder="Qty" title="Number of identical units" value={newAppliance.quantity ?? '1'} onChange={(e) => setNewAppliance({ ...newAppliance, quantity: e.target.value })} />
+                <input type="number" required min="1" step="any" placeholder="Watts" title="Power rating in Watts (each)" value={newAppliance.power_watts} onChange={(e) => setNewAppliance({ ...newAppliance, power_watts: e.target.value })} />
                 <input type="number" required min="0.05" max="1" step="0.05" placeholder="Usage" title="Average usage (1 = full power, 0.6 = cycles like AC)" value={newAppliance.load_factor} onChange={(e) => setNewAppliance({ ...newAppliance, load_factor: e.target.value })} />
                 <input type="number" required min="0" step="any" placeholder="Idle W" title="Idle/standby Watts when sleeping" value={newAppliance.standby_watts} onChange={(e) => setNewAppliance({ ...newAppliance, standby_watts: e.target.value })} />
                 <button type="submit" className="ss-btn-subtle" disabled={drawerBusy}><Plus size={12} /> Add</button>
@@ -1590,7 +1674,12 @@ export default function EnergyWorkspace({
           canViewBills={canViewBills}
         />
       )}
-      <EnergyAdvisor isDemo={isDemo} isOnline={isOnline} hidden={mobileMoreOpen} />
+      <EnergyAdvisor
+        isDemo={isDemo}
+        isOnline={isOnline}
+        hidden={mobileMoreOpen}
+        workspaceData={{ organization, dashboard, rooms, sites, billRecords, tasks }}
+      />
     </div>
   );
 }

@@ -19,8 +19,8 @@ export default defineConfig(({ mode }) => {
     "script-src 'self' https://accounts.google.com",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com",
-    "img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org",
-    `connect-src 'self' ${apiOrigin} https://accounts.google.com https://d8j0ntlcm91z4.cloudfront.net ws://localhost:* ws://127.0.0.1:*`,
+    "img-src 'self' data: blob: https://server.arcgisonline.com https://tile.openstreetmap.org https://*.tile.openstreetmap.org",
+    `connect-src 'self' ${apiOrigin} https://accounts.google.com https://d8j0ntlcm91z4.cloudfront.net https://nominatim.openstreetmap.org https://api.bigdatacloud.net ws://localhost:* ws://127.0.0.1:*`,
     "media-src 'self' blob: https://d8j0ntlcm91z4.cloudfront.net",
     "frame-src 'self' blob: https://www.openstreetmap.org https://accounts.google.com",
   ].join('; ')

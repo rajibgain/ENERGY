@@ -1,6 +1,7 @@
 import csv
 import io
 import math
+import re
 from datetime import date, datetime
 from pathlib import Path
 
@@ -15,7 +16,9 @@ import schemas
 import services
 from auth_security import AuthContext, require_roles
 from database import get_db
+from floor_plan_parser import extract_rooms_from_floor_plan
 from rate_limiter import upload_limiter
+from timetable_parser import parse_any_timetable
 
 
 router = APIRouter(prefix="/api/v1", tags=["Facilities & electricity records"])
@@ -111,6 +114,9 @@ def update_site(
     return saved
 
 
+_AUTO_FLOOR_ROOM_RE = re.compile(r"^(?:Room|Corridor)\s+\d+$|^.+\(Floor Plan\)$", re.IGNORECASE)
+
+
 @router.post("/sites/{site_id}/schematic/", response_model=schemas.SiteView)
 def upload_site_schematic(
     site_id: int,
@@ -122,12 +128,57 @@ def upload_site_schematic(
     site = crud.get_site(db, site_id, context.organization.id)
     if not site:
         raise HTTPException(status_code=404, detail="Location not found in this organization.")
+    had_schematic = bool(site.schematic_data)
     content, content_type, filename = _read_schematic(file)
     site.schematic_data = content
     site.schematic_content_type = content_type
     site.schematic_filename = filename
     db.commit()
     db.refresh(site)
+
+    existing_rooms = (
+        db.query(models.Room)
+        .filter(
+            models.Room.organization_id == context.organization.id,
+            models.Room.site_id == site.id,
+        )
+        .all()
+    )
+
+    if had_schematic and existing_rooms:
+        # Remove only uncustomized auto-generated rooms from a previous floor plan
+        for existing_room in list(existing_rooms):
+            if _AUTO_FLOOR_ROOM_RE.match(existing_room.name.strip()) and not existing_room.schedules:
+                db.delete(existing_room)
+                existing_rooms.remove(existing_room)
+        db.commit()
+
+    existing_names = {r.name.strip().lower() for r in existing_rooms}
+    detected = extract_rooms_from_floor_plan(content, content_type)
+    for room_spec in detected:
+        base_name = room_spec["name"].strip()
+        candidate_name = base_name
+        suffix = 2
+        while candidate_name.lower() in existing_names:
+            candidate_name = f"{base_name} ({suffix})"
+            suffix += 1
+        try:
+            room_payload = schemas.RoomCreate(
+                name=candidate_name,
+                block=room_spec["block"],
+                site_id=site.id,
+                zone_type=room_spec.get("zone_type", "office"),
+                area_sqm=room_spec.get("area_sqm", 50.0),
+                appliances=[
+                    schemas.ApplianceCreate(**app)
+                    for app in room_spec.get("appliances", [])
+                ],
+            )
+            crud.create_room(db=db, room=room_payload, organization_id=context.organization.id)
+            existing_names.add(candidate_name.lower())
+        except Exception:
+            continue
+
     return site
 
 
@@ -215,6 +266,39 @@ def delete_room(
     crud.delete_room(db=db, room=room)
 
 
+@router.delete("/sites/{site_id}/blocks/")
+def delete_block(
+    site_id: int,
+    block: str = Query(..., min_length=1, max_length=120),
+    context: AuthContext = Depends(require_roles("owner", "admin", "manager")),
+    db: Session = Depends(get_db),
+):
+    site = crud.get_site(db, site_id, context.organization.id)
+    if not site:
+        raise HTTPException(status_code=404, detail="Location not found in this organization.")
+
+    target = block.strip().lower()
+    site_rooms = (
+        db.query(models.Room)
+        .filter(
+            models.Room.organization_id == context.organization.id,
+            models.Room.site_id == site_id,
+        )
+        .all()
+    )
+    deleted_count = 0
+    for room in site_rooms:
+        room_block = (room.block or "").split("·")[0].strip() or "Unassigned block"
+        if room_block.lower() == target:
+            db.delete(room)
+            deleted_count += 1
+
+    if deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Block not found in this location.")
+    db.commit()
+    return {"deleted_count": deleted_count}
+
+
 @router.post("/rooms/{room_id}/appliances/", response_model=schemas.Appliance, status_code=201)
 def create_appliance_for_room(
     room_id: int,
@@ -294,13 +378,46 @@ def upload_schedules_csv(
     try:
         content = file.file.read(10 * 1024 * 1024 + 1)
         if len(content) > 10 * 1024 * 1024:
-            raise HTTPException(status_code=413, detail="CSV files must be 10 MB or smaller.")
-        text = content.decode("utf-8-sig")
-        reader = csv.DictReader(io.StringIO(text))
-        required_headers = {"day_of_week", "start_time", "end_time"}
-        if not reader.fieldnames or not required_headers.issubset({header.strip().lower() for header in reader.fieldnames}):
-            raise HTTPException(status_code=422, detail="CSV needs day_of_week, start_time and end_time columns.")
-        field_map = {header.strip().lower(): header for header in reader.fieldnames}
+            raise HTTPException(status_code=413, detail="Timetable files must be 10 MB or smaller.")
+
+        parsed_rows: list[tuple[int, str, str, str]] = []
+        is_standard_csv = False
+        if (file.filename or "").lower().endswith(".csv") or b"day_of_week" in content[:512].lower():
+            try:
+                text = content.decode("utf-8-sig")
+                reader = csv.DictReader(io.StringIO(text))
+                required_headers = {"day_of_week", "start_time", "end_time"}
+                if reader.fieldnames and required_headers.issubset({h.strip().lower() for h in reader.fieldnames}):
+                    is_standard_csv = True
+                    field_map = {h.strip().lower(): h for h in reader.fieldnames}
+                    for row_number, row in enumerate(reader, start=2):
+                        if row_number > MAX_SCHEDULE_CSV_ROWS + 1:
+                            raise HTTPException(
+                                status_code=413,
+                                detail=f"CSV files may contain at most {MAX_SCHEDULE_CSV_ROWS} schedule rows.",
+                            )
+                        parsed_rows.append((
+                            row_number,
+                            (row.get(field_map["day_of_week"]) or "").strip(),
+                            (row.get(field_map["start_time"]) or "").strip(),
+                            (row.get(field_map["end_time"]) or "").strip(),
+                        ))
+            except UnicodeDecodeError:
+                pass
+
+        if not is_standard_csv:
+            any_rows = parse_any_timetable(content, file.filename or "")
+            if not any_rows:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Timetable needs day_of_week, start_time and end_time columns (or any valid day and start/end time format: CSV, TSV, TXT, JSON, ICS, or XLSX).",
+                )
+            if len(any_rows) > MAX_SCHEDULE_CSV_ROWS:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Timetable files may contain at most {MAX_SCHEDULE_CSV_ROWS} schedule rows.",
+                )
+            parsed_rows = [(idx, d, s, e) for idx, (d, s, e) in enumerate(any_rows, start=1)]
 
         # Query existing schedule slots to avoid duplicates and overlaps
         existing_schedules = db.query(models.Schedule).filter(models.Schedule.room_id == room.id).all()
@@ -314,17 +431,12 @@ def upload_schedules_csv(
         skipped_overlaps = 0
         active_intervals = list(existing_schedules)
 
-        for row_number, row in enumerate(reader, start=2):
-            if row_number > MAX_SCHEDULE_CSV_ROWS + 1:
-                raise HTTPException(
-                    status_code=413,
-                    detail=f"CSV files may contain at most {MAX_SCHEDULE_CSV_ROWS} schedule rows.",
-                )
+        for row_number, day_val, start_val, end_val in parsed_rows:
             try:
                 schedule = schemas.ScheduleCreate(
-                    day_of_week=(row.get(field_map["day_of_week"]) or "").strip(),
-                    start_time=(row.get(field_map["start_time"]) or "").strip(),
-                    end_time=(row.get(field_map["end_time"]) or "").strip(),
+                    day_of_week=day_val,
+                    start_time=start_val,
+                    end_time=end_val,
                 )
                 slot_key = (schedule.day_of_week.lower(), schedule.start_time, schedule.end_time)
                 # Exact duplicate check

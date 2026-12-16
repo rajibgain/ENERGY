@@ -38,7 +38,7 @@ jobs:
       - name: Run Python security scans
         working-directory: backend
         run: |
-          bandit -ll auth_security.py database.py main.py models.py rate_limiter.py crud.py schemas.py services.py email_service.py seed_appliances.py ml_engine.py report_generator.py telemetry_simulator.py alembic/env.py routers/advisor.py routers/analytics.py routers/auth.py routers/sync.py routers/smart_grid.py
+          bandit -ll auth_security.py database.py main.py models.py rate_limiter.py crud.py schemas.py services.py email_service.py seed_appliances.py ml_engine.py report_generator.py telemetry_simulator.py floor_plan_parser.py timetable_parser.py alembic/env.py routers/advisor.py routers/analytics.py routers/auth.py routers/sync.py routers/smart_grid.py
           pip-audit -r requirements.txt
 
       - name: Run pytest test suite
