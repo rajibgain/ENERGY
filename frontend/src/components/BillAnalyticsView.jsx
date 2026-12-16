@@ -14,7 +14,7 @@ export default function BillAnalyticsView({ billTrends, forecast }) {
     <section className="ss-card ss-bill-analytics" id="bill-analytics">
       <div className="ss-card-heading">
         <div>
-          <div className="ss-kicker"><span className="ss-kicker-dot" /> Bill Summary &amp; Forecast</div>
+          <div className="ss-kicker"><span className="ss-kicker-dot" /> BILL SUMMARY &amp; PREDICTION</div>
           <h2>Monthly Bills &amp; Next-Month Estimate</h2>
           <p>Spots unusually high electricity bills automatically and estimates what next month’s bill may look like.</p>
         </div>
@@ -34,9 +34,9 @@ export default function BillAnalyticsView({ billTrends, forecast }) {
         }}>
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-              <span style={{ fontSize: '12px', color: '#bbf7d0', fontWeight: 600 }}>
-                <Sparkles size={13} style={{ display: 'inline', marginRight: '5px', verticalAlign: '-2px' }} />
-                Estimated Next Month Bill
+              <span style={{ fontSize: '10px', letterSpacing: '0.15em', textTransform: 'uppercase', color: '#adc66c', fontWeight: 700 }}>
+                <Sparkles size={12} style={{ display: 'inline', marginRight: '4px', verticalAlign: '-1px' }} />
+                ESTIMATED NEXT MONTH BILL
               </span>
               <span style={{
                 fontSize: '11px',
@@ -80,8 +80,8 @@ export default function BillAnalyticsView({ billTrends, forecast }) {
           justifyContent: 'space-between',
         }}>
           <div>
-            <span style={{ fontSize: '12px', color: anomaliesCount > 0 ? '#b91c1c' : '#166534', fontWeight: 600 }}>
-              Unusually High Bill Check
+            <span style={{ fontSize: '10px', letterSpacing: '0.15em', textTransform: 'uppercase', color: anomaliesCount > 0 ? '#b54724' : '#386629', fontWeight: 700 }}>
+              UNUSUALLY HIGH BILL CHECK
             </span>
             <div style={{ fontSize: '24px', fontWeight: 600, color: anomaliesCount > 0 ? '#943216' : '#234917', margin: '8px 0 4px' }}>
               {anomaliesCount} High-Bill Month{anomaliesCount === 1 ? '' : 's'}
@@ -112,9 +112,7 @@ export default function BillAnalyticsView({ billTrends, forecast }) {
               <XAxis dataKey="month" stroke="#798076" fontSize={11} tickLine={false} />
               <YAxis stroke="#798076" fontSize={11} tickLine={false} tickFormatter={(v) => `₹${(v / 1000).toFixed(0)}k`} />
               <Tooltip
-                contentStyle={{ background: '#0f172a', borderColor: '#334155', color: '#f8fafc', borderRadius: '8px', fontSize: '12.5px' }}
-                labelStyle={{ color: '#bbf7d0', fontWeight: 600, marginBottom: '4px' }}
-                itemStyle={{ color: '#f8fafc' }}
+                contentStyle={{ background: '#162a20', borderColor: 'rgba(197,237,133,0.28)', color: '#f5f4e9', borderRadius: '10px', fontSize: '12px' }}
                 formatter={(val, name, item) => [
                   `₹${Number(val).toLocaleString('en-IN')}${name === 'Billed Total (₹)' && item.payload.is_anomaly ? ' ⚠ >20% Spike' : ''}`,
                   name

@@ -197,7 +197,7 @@ export default function TaskManager({ tasks, setTasks, rooms, organization, onRe
     <section className="ss-card ss-tasks-section" id="tasks" data-section>
       <div className="ss-card-heading">
         <div>
-          <div className="ss-kicker"><span className="ss-kicker-dot" /> Corrective Actions</div>
+          <div className="ss-kicker"><span className="ss-kicker-dot" /> SAVING ACTIONS</div>
           <h2>Energy Saving Tasks &amp; Proof</h2>
           <p>List energy-saving fixes (like switching to LEDs or adding AC timers) and enter before-and-after meter readings to prove real savings.</p>
         </div>
@@ -252,9 +252,9 @@ export default function TaskManager({ tasks, setTasks, rooms, organization, onRe
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                   <div>
                     <span className={`ss-badge ss-badge-${task.priority}`} style={{
-                      textTransform: 'capitalize', fontSize: '12px', fontWeight: 600, padding: '2px 8px', borderRadius: '4px',
-                      background: task.priority === 'critical' || task.priority === 'high' ? '#fef2f2' : '#ecfdf3',
-                      color: task.priority === 'critical' || task.priority === 'high' ? '#991b1b' : '#166534',
+                      textTransform: 'uppercase', fontSize: '9px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px',
+                      background: task.priority === 'critical' || task.priority === 'high' ? '#fee' : '#edf3e4',
+                      color: task.priority === 'critical' || task.priority === 'high' ? '#922' : '#283618',
                       marginRight: '8px'
                     }}>
                       {task.priority}

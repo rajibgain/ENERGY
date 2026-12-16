@@ -73,10 +73,6 @@ const METER_TYPES = [
   { value: 'lab_equipment', label: 'Lab / Heavy Equipment' },
 ];
 
-function formatMeterTypeLabel(meterType) {
-  return METER_TYPES.find((item) => item.value === meterType)?.label || meterType;
-}
-
 function SmartGridTooltip({ active, payload, label }) {
   if (!active || !payload || !payload.length) return null;
   const row = payload[0]?.payload || {};
@@ -702,19 +698,20 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
   const prodModel = forecastData?.production_model;
 
   return (
-    <section id="smart-grid" data-section className="ss-smart-grid-section">
+    <section id="smart-grid" data-section className="ss-smart-grid-section" style={{ marginTop: '36px' }}>
       <div className="ss-section-caption">
-        <span>Smart Grid &amp; Telemetry</span>
-        <span>{isDemo ? 'Simulated Demo Telemetry' : 'Sensor & Forecast Analytics'}</span>
+        <span>SMART METERS &amp; ALERTS</span>
+        <span>04 — PREDICTIONS</span>
       </div>
 
       <div className="ss-card ss-smart-grid-card">
         <div className="ss-card-heading" style={{ flexWrap: 'wrap', gap: '14px' }}>
           <div>
-            <div className="ss-kicker"><span className="ss-kicker-dot" /> Smart Meters &amp; Anomaly Detection</div>
+            <div className="ss-kicker"><span className="ss-kicker-dot" /> POWER FORECAST &amp; PROBLEM ALERTS</div>
             <h2>Smart Meter Forecast &amp; Unusual Usage Alerts</h2>
             <p>
-              Forecast power demand for 1 to 7 days, separate sensor readings from simulated tests, and review voltage, dropout, or load spike incidents.
+              Predict how much power you will need for the next 1 to 7 days, get alerts for sudden spikes or overnight waste,
+              and see cheaper times of day to run heavy appliances.
             </p>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
@@ -779,7 +776,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
               ) : (
                 meters.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.meter_code} · {m.zone_name} ({formatMeterTypeLabel(m.meter_type)}, {m.rated_capacity_kw} kW)
+                    {m.meter_code} · {m.zone_name} ({m.meter_type}, {m.rated_capacity_kw} kW)
                   </option>
                 ))
               )}
@@ -835,7 +832,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                 </button>
                 <button
                   type="button"
-                  className="ss-btn-primary"
+                  className="ss-button ss-button-primary"
                   onClick={handleTrainModels}
                   disabled={Boolean(busy)}
                 >
@@ -907,7 +904,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
               <div className="ss-sg-live-bar">
                 <div className="ss-sg-live-label">
                   <span className="ss-sg-live-dot" />
-                  <span><strong>Telemetry Simulator (Test Mode):</strong> Inject synthetic packets to <code>{selectedMeter.meter_code}</code> to verify alert detection:</span>
+                  <span>Test Live Alerts — send a sample reading to <code>{selectedMeter.meter_code}</code> to watch how alerts react:</span>
                 </div>
                 <div className="ss-sg-live-actions">
                   <button type="button" className="ss-sg-live-btn" onClick={() => handleSendLivePacket('normal')} disabled={Boolean(busy)}>
@@ -1138,7 +1135,7 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                           className={'ss-tab-pill' + (anomalyFilter === st ? ' is-active' : '')}
                           onClick={() => setAnomalyFilter(st)}
                         >
-                          {st === 'acknowledged' ? 'Seen' : st.charAt(0).toUpperCase() + st.slice(1)}
+                          {st === 'acknowledged' ? 'SEEN' : st.toUpperCase()}
                         </button>
                       ))}
                       {canManage && (
@@ -1189,9 +1186,9 @@ export default function SmartGridLab({ rooms = [], organization, isDemo, canMana
                                 <td><code>{a.anomaly_type.replaceAll('_', ' ')}</code><small>{a.detection_method}</small></td>
                                 <td>
                                   <span style={{
-                                    padding: '3px 9px',
-                                    borderRadius: '999px',
-                                    fontSize: '12px',
+                                    padding: '2px 8px',
+                                    borderRadius: '10px',
+                                    fontSize: '11px',
                                     fontWeight: 600,
                                     background: sevStyle.bg,
                                     color: sevStyle.text,

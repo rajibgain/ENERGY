@@ -81,7 +81,7 @@ function WhatIfCalculator({ rooms, organization }) {
   return <article className="ss-card ss-scenario-card">
     <div className="ss-scenario-heading">
       <span className="ss-scenario-icon"><Calculator size={17} /></span>
-      <div><div className="ss-kicker"><span className="ss-kicker-dot" /> Schedule &amp; Equipment Scenarios</div><h3>Operational What-If Estimator</h3></div>
+      <div><div className="ss-kicker"><span className="ss-kicker-dot" /> SCHEDULE &amp; APPLIANCE SAVINGS</div><h3>What if you changed daily habits?</h3></div>
     </div>
     <p className="ss-scenario-copy">Move the sliders below to estimate how small changes could lower your monthly electricity bill.</p>
 
@@ -134,7 +134,7 @@ function SolarEstimator({ organization }) {
   return <article className="ss-card ss-scenario-card ss-solar-card">
     <div className="ss-scenario-heading">
       <span className="ss-scenario-icon is-solar"><Sun size={17} /></span>
-      <div><div className="ss-kicker"><span className="ss-kicker-dot" /> Rooftop Solar Estimator</div><h3>Solar Generation Potential</h3></div>
+      <div><div className="ss-kicker"><span className="ss-kicker-dot" /> ROOFTOP SOLAR CALCULATOR</div><h3>Check your roof’s solar potential</h3></div>
     </div>
     <p className="ss-scenario-copy">Quick estimate of how much solar electricity your roof could generate and save each month.</p>
     <div className="ss-solar-inputs">
@@ -156,8 +156,8 @@ function SolarEstimator({ organization }) {
 
 export default function ScenarioTools({ rooms, organization }) {
   return <section id="simulator" data-section className="ss-simulator-section">
-    <div className="ss-section-caption"><span>Scenario Modeling</span><span>What-if calculators</span></div>
-    <div className="ss-simulator-heading"><div><div className="ss-kicker"><span className="ss-kicker-dot" /> Planning Calculators</div><h2>Savings &amp; Payback Calculator</h2><p>Model changes to schedules, lighting upgrades, HVAC setpoints, or rooftop solar without altering saved room records.</p></div></div>
+    <div className="ss-section-caption"><span>TEST SAVING IDEAS</span><span>CALCULATORS</span></div>
+    <div className="ss-simulator-heading"><div><div className="ss-kicker"><span className="ss-kicker-dot" /> SAVINGS CALCULATORS</div><h2>See how small changes <em>save money.</em></h2><p>Experiment freely with schedules, LED/AC upgrades, or rooftop solar—nothing here affects real equipment.</p></div></div>
     <div className="ss-simulator-grid"><WhatIfCalculator rooms={rooms} organization={organization} /><SolarEstimator organization={organization} /></div>
   </section>;
 }
